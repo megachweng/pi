@@ -1,8 +1,7 @@
 import { type OpenRouterModel, openRouterCost, openRouterImageCost } from "../../src/providers/openrouter-api.ts";
+import { buildOpenRouterGatewayHeaders, resolveOpenRouterV1Url } from "../../src/providers/openrouter-gateway.ts";
 import type { ClassifierModel, ImageModel, Model, ThinkingLevel, ThinkingLevelMap } from "../../src/types.ts";
 import { getEffortThinkingLevelMap } from "../reasoning.ts";
-
-const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 
 export interface OpenRouterReasoningMetadata {
 	mandatory?: boolean;
@@ -131,7 +130,11 @@ export function buildOpenRouterCatalog(
 }
 
 async function fetchOpenRouterList(query: string): Promise<OpenRouterModelListItem[]> {
-	const response = await fetch(`${OPENROUTER_MODELS_URL}${query}`);
+	const v1Url = resolveOpenRouterV1Url();
+	const headers = buildOpenRouterGatewayHeaders();
+	const response = await fetch(`${v1Url}/models${query}`, {
+		headers: { accept: "application/json", ...headers },
+	});
 	if (!response.ok) throw new Error(`OpenRouter API returned ${response.status}`);
 	const data = (await response.json()) as { data?: OpenRouterModelListItem[] };
 	return data.data ?? [];

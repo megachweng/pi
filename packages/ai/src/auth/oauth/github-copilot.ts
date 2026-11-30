@@ -3,6 +3,7 @@
  */
 
 import { GITHUB_COPILOT_MODELS } from "../../providers/github-copilot.models.ts";
+import { type DiscoveredCopilotModel, parseDiscoveredCopilotModel } from "../../providers/github-copilot-discovery.ts";
 import { sleep } from "../../utils/sleep.ts";
 import type { OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
 import { pollOAuthDeviceCodeFlow } from "./device-code.ts";
@@ -112,21 +113,23 @@ function parseGitHubCopilotModelCatalog(raw: unknown, allowPolicyFallback: boole
 				type: capabilities?.type,
 				pickerEnabled: item.model_picker_enabled === true,
 				policyState: asRecord(item.policy)?.state,
+				discovered: parseDiscoveredCopilotModel(rawItem),
 			},
 		];
 	});
 	// Decision models are never picker-enabled; the catalog lists only those the account can call.
-	const classifierModelIds = accountModels
-		.filter((model) => model.type === "decisions" && model.policyState !== "disabled")
-		.map((model) => model.id);
-	const pickerModelIds = accountModels
-		.filter((model) => model.pickerEnabled && model.policyState !== "disabled")
-		.map((model) => model.id);
+	const classifierModels = accountModels.filter(
+		(model) => model.type === "decisions" && model.policyState !== "disabled",
+	);
+	const classifierModelIds = classifierModels.map((model) => model.id);
+	const pickerModels = accountModels.filter((model) => model.pickerEnabled && model.policyState !== "disabled");
+	const pickerModelIds = pickerModels.map((model) => model.id);
 	const usePolicyFallback = allowPolicyFallback && pickerModelIds.length === 0;
-	const availableModelIds =
-		pickerModelIds.length > 0 || !allowPolicyFallback
-			? pickerModelIds
-			: accountModels.filter((model) => model.policyState === "enabled").map((model) => model.id);
+	const availableChatModels =
+		pickerModels.length > 0 || !allowPolicyFallback
+			? pickerModels
+			: accountModels.filter((model) => model.policyState === "enabled");
+	const availableModelIds = availableChatModels.map((model) => model.id);
 	const policyModelIds = accountModels
 		.filter(
 			(model) =>
@@ -135,7 +138,18 @@ function parseGitHubCopilotModelCatalog(raw: unknown, allowPolicyFallback: boole
 				(model.pickerEnabled || usePolicyFallback),
 		)
 		.map((model) => model.id);
-	return { availableModelIds, classifierModelIds, policyModelIds };
+	const discoveredByKey = new Map<string, DiscoveredCopilotModel>();
+	for (const entry of [...availableChatModels, ...classifierModels]) {
+		if (entry.discovered) {
+			discoveredByKey.set(`${entry.discovered.kind}\0${entry.discovered.id}`, entry.discovered);
+		}
+	}
+	return {
+		availableModelIds,
+		classifierModelIds,
+		policyModelIds,
+		discoveredModels: [...discoveredByKey.values()],
+	};
 }
 
 async function fetchWithRateLimitRetry(
@@ -171,7 +185,7 @@ async function fetchWithRateLimitRetry(
 	}
 }
 
-async function fetchGitHubCopilotModels(
+export async function fetchGitHubCopilotModels(
 	copilotToken: string,
 	enterpriseDomain: string | undefined,
 	signal: AbortSignal,
@@ -355,7 +369,7 @@ async function refreshGitHubCopilotToken(
 	signal: AbortSignal,
 ): Promise<OAuthCredential> {
 	const credentials = await refreshGitHubCopilotAccessToken(refreshToken, enterpriseDomain, signal);
-	const { availableModelIds, classifierModelIds } = await fetchGitHubCopilotModels(
+	const { availableModelIds, classifierModelIds, discoveredModels } = await fetchGitHubCopilotModels(
 		credentials.access,
 		enterpriseDomain,
 		signal,
@@ -365,6 +379,7 @@ async function refreshGitHubCopilotToken(
 		...credentials,
 		availableModelIds,
 		availableClassifierModelIds: classifierModelIds,
+		discoveredModels,
 	};
 }
 
@@ -484,6 +499,7 @@ async function loginGitHubCopilot(interaction: ProviderAuthInteraction): Promise
 		...credentials,
 		availableModelIds: [...new Set([...models.availableModelIds, ...enabledModelIds])],
 		availableClassifierModelIds: models.classifierModelIds,
+		discoveredModels: models.discoveredModels,
 	};
 }
 

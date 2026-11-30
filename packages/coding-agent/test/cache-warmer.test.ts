@@ -31,15 +31,15 @@ import type { CacheWarmingMode } from "../src/core/settings-manager.ts";
 import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 
 const adaptiveModel: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-opus-4-6"),
+	...getBuiltinModel("github-copilot", "claude-opus-4.8"),
 	promptCache: { short: 300, long: 3600 },
 };
 const budgetModel: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-sonnet-4-5"),
+	...getBuiltinModel("github-copilot", "claude-sonnet-4.6"),
 	promptCache: { short: 300, long: 3600 },
 };
 const openaiModel: Model<Api> = {
-	...getBuiltinModel("openai", "gpt-5"),
+	...getBuiltinModel("github-copilot", "gpt-5.3-codex"),
 	promptCache: { short: 300, long: 86_400 },
 };
 const unknownModel: Model<Api> = { ...adaptiveModel, promptCache: undefined };

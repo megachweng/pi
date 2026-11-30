@@ -180,10 +180,10 @@ describe("post-login model discovery", () => {
 	}
 
 	it.each([
-		{ models: ["fast", "balanced"], selected: "balanced" },
+		{ models: ["fast", "gpt-6.1-sol"], selected: "gpt-6.1-sol" },
 		{ models: ["fast", "powerful"], selected: "fast" },
 	])("selects $selected from the refreshed catalog $models", async ({ models, selected }) => {
-		expect(defaultModelPerProvider.radius).toBe("balanced");
+		expect(defaultModelPerProvider["github-copilot"]).toBe("gpt-6.1-sol");
 		const login = await startLogin();
 		await login.discover(models);
 		expect(login.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "radius", id: selected }), {

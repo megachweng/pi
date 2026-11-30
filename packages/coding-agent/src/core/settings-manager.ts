@@ -823,6 +823,10 @@ export class SettingsManager {
 		this.save();
 	}
 
+	getTools(): { fdPath?: string; rgPath?: string } | undefined {
+		return this.settings.tools;
+	}
+
 	getTransport(): TransportSetting {
 		return this.settings.transport ?? SETTINGS_DEFAULTS.transport;
 	}

@@ -1,11 +1,11 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createModels } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 
 const models = createModels();
-models.setProvider(anthropicProvider());
-const model = models.getModel("anthropic", "claude-sonnet-4-5");
-if (!model) throw new Error("Anthropic smoke-test model not found");
+models.setProvider(githubCopilotProvider());
+const model = models.getModel("github-copilot", "gpt-4o");
+if (!model) throw new Error("GitHub Copilot smoke-test model not found");
 
 export const agent = new Agent({
 	initialState: { model },

@@ -283,6 +283,15 @@ export const SettingsSchema = Type.Object(
 				description: "Custom shell path, for example for Cygwin on Windows, with support for leading ~ expansion.",
 			}),
 		),
+		tools: Type.Optional(
+			Type.Object(
+				{
+					fdPath: Type.Optional(Type.String({ description: "Explicit path to the fd executable." })),
+					rgPath: Type.Optional(Type.String({ description: "Explicit path to the ripgrep (rg) executable." })),
+				},
+				{ description: "Manual paths to external CLI tools (fd, rg). Auto-download is disabled." },
+			),
+		),
 		quietStartup: Type.Optional(
 			Type.Union([Type.Boolean(), Type.Literal("header")], {
 				description: 'When true, hide all startup output. When "header", keep only the startup header.',

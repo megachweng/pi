@@ -20,7 +20,6 @@ import {
 	createMcpAuthProvider as createAuthProvider,
 	listenForLoopbackSignIn,
 	type McpAuthProvider,
-	type McpClientMetadataDocuments,
 	type McpOAuthServerStore,
 	type McpOAuthSettings,
 	type McpOAuthState,
@@ -33,7 +32,6 @@ import {
 import lockfile from "proper-lockfile";
 import { APP_NAME, getAgentDir } from "../../config.ts";
 import { type AuthStorageBackend, FileAuthStorageBackend } from "../../core/auth-storage.ts";
-import { isClientMetadataDocumentCallback } from "../../core/mcp-servers.ts";
 
 /** A refresh lock that its holder stopped renewing (the process was killed) is taken over after this. */
 const REFRESH_LOCK_STALE_MS = 20_000;
@@ -156,19 +154,13 @@ export class McpOAuthCredentialStore {
 	}
 }
 
-/** pi's Client ID Metadata Documents on pi.dev: `client.json` and `<callback ID>/client.json`. */
-const PI_CLIENT_METADATA_DOCUMENTS: McpClientMetadataDocuments = {
-	baseUrl: "https://pi.dev/oauth",
-	listsRedirectUrl: isClientMetadataDocumentCallback,
-};
+/** pi-lite's client identity for sign-in and refresh (no pi.dev client metadata document). */
+const PI_CLIENT = { clientName: APP_NAME };
 
-/** pi's client identity for sign-in and refresh. */
-const PI_CLIENT = { clientName: APP_NAME, clientMetadataDocuments: PI_CLIENT_METADATA_DOCUMENTS };
-
-/** `settings` for pi-mcp: a rebranded build would show up as pi with pi's documents, so `auto` registers. */
+/** Use dynamic client registration when `auto` is selected so MCP OAuth never contacts pi.dev. */
 function piSettings(settings: McpOAuthSettings): McpOAuthSettings {
 	const auto = (settings.clientRegistration ?? "auto") === "auto";
-	return auto && APP_NAME !== "pi" ? { ...settings, clientRegistration: "dcr" } : settings;
+	return auto ? { ...settings, clientRegistration: "dcr" } : settings;
 }
 
 /** pi-mcp's `createMcpAuthProvider` with pi's client identity. */
@@ -218,7 +210,6 @@ export async function signInMcpServer(options: {
 		serverUrl,
 		store,
 		settings,
-		clientMetadataDocuments: PI_CLIENT_METADATA_DOCUMENTS,
 		renderPage: renderCallbackPage,
 	});
 	try {

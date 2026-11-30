@@ -130,7 +130,13 @@ export function createGrepToolDefinition(
 					try {
 						const rgPath = await ensureTool("rg");
 						if (!rgPath) {
-							settle(() => reject(new Error("ripgrep (rg) is not available and could not be downloaded")));
+							settle(() =>
+								reject(
+									new Error(
+										"ripgrep (rg) is not available. Configure PI_RG_PATH, tools.rgPath in settings.json, place rg in ~/.pi/agent/bin/, or add rg to PATH.",
+									),
+								),
+							);
 							return;
 						}
 

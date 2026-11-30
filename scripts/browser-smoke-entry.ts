@@ -1,4 +1,3 @@
-import { createHost, memoryLinkPair } from "@earendil-works/chord";
 import { createAssistantMessageEventStream, validateToolArguments } from "@earendil-works/pi-ai";
 import { complete, getModel, getProviders, streamSimple } from "@earendil-works/pi-ai/compat";
 import { Agent, streamProxy } from "@earendil-works/pi-agent-core";
@@ -6,7 +5,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 
 // Keep this entry browser-safe. It is bundled by scripts/check-browser-smoke.mjs
 // to catch accidental Node-only runtime imports in browser-facing package exports.
-const model = getModel("google", "gemini-2.5-flash");
+const model = getModel("github-copilot", "gpt-4o");
 const schema = obj({ prompt: str() });
 const args = validateToolArguments(
 	{ name: "prompt", description: "", parameters: schema },
@@ -26,6 +25,4 @@ console.log(
 	typeof stream.push,
 	agent.hasQueuedMessages(),
 	typeof streamProxy,
-	typeof createHost,
-	typeof memoryLinkPair,
 );

@@ -102,10 +102,9 @@ const ProviderConfigSchema = Type.Object({
 		Type.String({
 			minLength: 1,
 			description:
-				'API for the provider\'s models, such as "openai-completions", "openai-responses", "anthropic-messages", or "google-generative-ai".',
+				'API for the provider\'s models, such as "openai-completions", "openai-responses", or "anthropic-messages".',
 		}),
 	),
-	oauth: Type.Optional(Type.Literal("radius", { description: "OAuth login flow. Requires baseUrl." })),
 	headers: Type.Optional(HeadersSchema),
 	compat: Type.Optional(ProviderCompatSchema),
 	authHeader: Type.Optional(

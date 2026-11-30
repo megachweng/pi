@@ -1,33 +1,39 @@
 import {
 	type AnyModel,
+	type ClassifierModel,
 	getModelType,
+	type ImageModel,
 	isModelType,
+	type Model,
 	type ModelsStoreEntry,
 	type ModelType,
 	type Provider,
 	type RefreshModelsContext,
 } from "@earendil-works/pi-ai";
-import { VERSION } from "../config.ts";
+import {
+	COPILOT_DEFAULT_BASE_URL,
+	COPILOT_STATIC_HEADERS,
+	inferCopilotChatApi,
+	parseDiscoveredCopilotModel,
+	synthesizeCopilotModel,
+} from "@earendil-works/pi-ai/providers/github-copilot-discovery";
+import {
+	type OpenRouterModel,
+	openRouterCost,
+	openRouterImageCost,
+} from "@earendil-works/pi-ai/providers/openrouter-api";
+import {
+	buildOpenRouterGatewayHeaders,
+	resolveOpenRouterApiBaseUrl,
+	resolveOpenRouterRootUrl,
+} from "@earendil-works/pi-ai/providers/openrouter-gateway";
 import { fetchWithRetry } from "../utils/management-http.ts";
-import { getPiUserAgent } from "../utils/pi-user-agent.ts";
 
-const DEFAULT_CATALOG_BASE_URL = "https://pi.dev";
-const REMOTE_CATALOG_ATTEMPT_TIMEOUT_MS = 4_000;
+const MODELS_DEV_API_URL = "https://models.dev/experimental/v2.0/api.json";
+const COPILOT_API_VERSION = "2026-06-01";
+const CATALOG_FETCH_TIMEOUT_MS = 10_000;
 export const REMOTE_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
-/**
- * Model types this client can consume. Sent as `?types=` so the catalog server
- * returns the full-type shard instead of the chat-only one served to clients
- * that predate model types. A server that ignores the parameter still returns
- * the chat-only shard, which this client handles unchanged.
- */
 export const REMOTE_CATALOG_MODEL_TYPES: readonly ModelType[] = ["chat", "image", "classifier"];
-
-function isSupportedModelType(model: { type?: unknown }): boolean {
-	return (
-		model.type === undefined ||
-		(typeof model.type === "string" && REMOTE_CATALOG_MODEL_TYPES.includes(model.type as ModelType))
-	);
-}
 
 function mergeModels<TModel extends AnyModel>(baseline: readonly TModel[], dynamic: readonly TModel[]): TModel[] {
 	const merged = new Map<string, TModel>();
@@ -35,84 +41,170 @@ function mergeModels<TModel extends AnyModel>(baseline: readonly TModel[], dynam
 	return [...merged.values()];
 }
 
-function parseCatalog(providerId: string, value: unknown): AnyModel[] {
-	const entries = Array.isArray(value)
-		? value
-		: typeof value === "object" && value !== null && "models" in value && Array.isArray(value.models)
-			? value.models
-			: typeof value === "object" && value !== null
-				? Object.values(value)
-				: undefined;
-	if (!entries) throw new Error(`Invalid model catalog for provider "${providerId}"`);
-	return entries
-		.filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null && "id" in entry)
-		.filter(isSupportedModelType)
-		.map((model) => ({ ...model, provider: providerId }) as AnyModel);
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
 
-/** Read a successful pi.dev catalog response. A missing or invalid Last-Modified header is 0. */
-async function readCatalog(
-	providerId: string,
-	response: Response,
-): Promise<{ models: AnyModel[]; lastModified: number; etag: string | undefined }> {
-	const lastModified = Date.parse(response.headers.get("last-modified") ?? "");
-	return {
-		models: parseCatalog(providerId, await response.json()),
-		lastModified: Number.isNaN(lastModified) ? 0 : lastModified,
-		etag: response.headers.get("etag") ?? undefined,
-	};
+function asNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** Whether a pi.dev catalog is newer than the model data shipped with pi. */
-function isNewer(lastModified: number | undefined, localGeneratedAt: number | undefined): boolean {
-	return localGeneratedAt === undefined || (lastModified !== undefined && lastModified > localGeneratedAt);
+const ALLOWED_MODELS_DEV_TYPES = new Set(["chat", "llm"]);
+
+function parseModelsDevCopilotModels(
+	payload: unknown,
+): Model<"anthropic-messages" | "openai-completions" | "openai-responses">[] {
+	const root = asRecord(payload);
+	const copilot = asRecord(root?.["github-copilot"]);
+	const modelsMap = asRecord(copilot?.models);
+	if (!modelsMap) return [];
+
+	const results: Model<"anthropic-messages" | "openai-completions" | "openai-responses">[] = [];
+	for (const [key, raw] of Object.entries(modelsMap)) {
+		const item = asRecord(raw);
+		if (!item) continue;
+		const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : key;
+		if (item.status === "deprecated") continue;
+		const itemType = item.type;
+		if (typeof itemType === "string" && !ALLOWED_MODELS_DEV_TYPES.has(itemType)) {
+			continue;
+		}
+
+		const capabilities = asRecord(item.capabilities);
+		const toolCall = item.tool_call ?? capabilities?.tool_call;
+		if (toolCall === false) continue;
+
+		const api = inferCopilotChatApi(id);
+		const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
+		const modalities = asRecord(item.modalities);
+		const inputModalities = Array.isArray(modalities?.input) ? modalities.input : [];
+		const input: ("text" | "image")[] = inputModalities.includes("image") ? ["text", "image"] : ["text"];
+
+		const limit = asRecord(item.limit);
+		const contextWindow = asNumber(limit?.context) || 128000;
+		const maxTokens = asNumber(limit?.output) || 8192;
+
+		const cost = asRecord(item.cost);
+		const cacheWriteCost = Array.isArray(cost?.cache_write)
+			? asNumber(asRecord(cost.cache_write[0])?.price)
+			: asNumber(cost?.cache_write);
+
+		const reasoning = item.reasoning === true || capabilities?.reasoning === true;
+
+		results.push({
+			type: "chat",
+			id,
+			name,
+			api,
+			provider: "github-copilot",
+			baseUrl: COPILOT_DEFAULT_BASE_URL,
+			reasoning,
+			input,
+			cost: {
+				input: asNumber(cost?.input) ?? 0,
+				output: asNumber(cost?.output) ?? 0,
+				cacheRead: asNumber(cost?.cache_read) ?? 0,
+				cacheWrite: cacheWriteCost ?? 0,
+			},
+			contextWindow,
+			maxTokens,
+			headers: { ...COPILOT_STATIC_HEADERS },
+			...(api === "anthropic-messages"
+				? { compat: { supportsStrictTools: true } }
+				: api === "openai-responses"
+					? { compat: { supportsStrictMode: true } }
+					: { compat: { supportsStore: false, supportsStrictMode: true } }),
+		});
+	}
+	return results;
 }
 
-function remoteModels(entry: ModelsStoreEntry | undefined, localGeneratedAt: number | undefined): readonly AnyModel[] {
-	return entry && isNewer(entry.lastModified, localGeneratedAt) ? entry.models : [];
+function getCopilotBaseUrlFromCredential(credential: RefreshModelsContext["credential"]): string | undefined {
+	if (credential?.type !== "oauth") return undefined;
+	const match = credential.access.match(/proxy-ep=([^;]+)/);
+	if (match) {
+		return `https://${match[1].replace(/^proxy\./, "api.")}`;
+	}
+	if (typeof credential.enterpriseUrl === "string" && credential.enterpriseUrl.trim()) {
+		const raw = credential.enterpriseUrl.trim();
+		try {
+			const host = (raw.includes("://") ? new URL(raw) : new URL(`https://${raw}`)).hostname;
+			return `https://copilot-api.${host}`;
+		} catch {
+			return undefined;
+		}
+	}
+	return COPILOT_DEFAULT_BASE_URL;
+}
+
+async function fetchCopilotAccountSynthesizedModels(
+	context: RefreshModelsContext,
+	knownIds: Set<string>,
+): Promise<AnyModel[]> {
+	if (context.credential?.type !== "oauth" || !context.credential.access) return [];
+	const baseUrl = getCopilotBaseUrlFromCredential(context.credential);
+	if (!baseUrl) return [];
+
+	const response = await fetchWithRetry(
+		`${baseUrl}/models`,
+		{
+			headers: {
+				Accept: "application/json",
+				Authorization: `Bearer ${context.credential.access}`,
+				...COPILOT_STATIC_HEADERS,
+				"X-GitHub-Api-Version": COPILOT_API_VERSION,
+			},
+			signal: context.signal,
+		},
+		{ attemptTimeoutMs: CATALOG_FETCH_TIMEOUT_MS },
+	);
+	if (!response.ok) return [];
+	const payload: unknown = await response.json();
+	const data = asRecord(payload)?.data;
+	if (!Array.isArray(data)) return [];
+
+	const allowPolicyFallback = baseUrl === COPILOT_DEFAULT_BASE_URL;
+	const parsedItems = data.flatMap((rawItem) => {
+		const item = asRecord(rawItem);
+		const discovered = parseDiscoveredCopilotModel(rawItem);
+		if (!item || !discovered) return [];
+		return [
+			{
+				discovered,
+				pickerEnabled: item.model_picker_enabled === true,
+				policyState: asRecord(item.policy)?.state,
+			},
+		];
+	});
+
+	const pickerChat = parsedItems.filter(
+		(entry) => entry.discovered.kind === "chat" && entry.pickerEnabled && entry.policyState !== "disabled",
+	);
+	const availableChat =
+		pickerChat.length > 0 || !allowPolicyFallback
+			? pickerChat
+			: parsedItems.filter((entry) => entry.discovered.kind === "chat" && entry.policyState === "enabled");
+	const availableClassifiers = parsedItems.filter(
+		(entry) => entry.discovered.kind === "classifier" && entry.policyState !== "disabled",
+	);
+
+	const synthesized: AnyModel[] = [];
+	for (const entry of [...availableChat, ...availableClassifiers]) {
+		const key = `${entry.discovered.kind}\0${entry.discovered.id}`;
+		if (knownIds.has(key)) continue;
+		knownIds.add(key);
+		synthesized.push(synthesizeCopilotModel(entry.discovered, COPILOT_DEFAULT_BASE_URL));
+	}
+	return synthesized;
 }
 
 /**
- * Request one provider's catalog from pi.dev. The User-Agent carries this pi's version, and pi.dev
- * serves the newest catalog published for a minimum version at or below it (see
- * `scripts/model-catalog-minimum-version.mjs` and `selectModelCatalog()` in
- * `scripts/model-catalog-protocol.ts`). So a client receives catalogs published after its release,
- * and those catalogs must work with this client's code.
+ * Refresh GitHub Copilot models from whitelisted upstream sources only:
+ * 1. `https://models.dev/experimental/v2.0/api.json` for up-to-date metadata.
+ * 2. Live `GET {copilotBaseUrl}/models` to synthesize newly enabled company models
+ *    that are not yet listed in `models.dev` or the static catalog.
  */
-function requestCatalog(
-	providerId: string,
-	catalogBaseUrl: string,
-	signal: AbortSignal,
-	validator?: string,
-): Promise<Response> {
-	const url = new URL(`/api/models/providers/${encodeURIComponent(providerId)}`, catalogBaseUrl);
-	url.searchParams.set("types", REMOTE_CATALOG_MODEL_TYPES.join(","));
-	return fetchWithRetry(
-		url,
-		{
-			headers: {
-				accept: "application/json",
-				"User-Agent": getPiUserAgent(VERSION),
-				...(validator ? { "if-none-match": validator } : {}),
-			},
-			signal,
-		},
-		{ attemptTimeoutMs: REMOTE_CATALOG_ATTEMPT_TIMEOUT_MS },
-	);
-}
-
-/** Replaces the catalog with a credential-specific model list. */
-export type PersonalizeCatalog = (
-	catalog: readonly AnyModel[],
-	context: RefreshModelsContext,
-) => Promise<readonly AnyModel[]>;
-
-/** Add a persisted pi.dev catalog overlay to a static built-in provider. */
-export function withRemoteCatalog(
-	provider: Provider,
-	catalogBaseUrl: string = DEFAULT_CATALOG_BASE_URL,
-	localGeneratedAt?: number,
-): Provider {
+export function withGitHubCopilotLiveCatalog(provider: Provider, localGeneratedAt?: number): Provider {
 	let dynamicModels: readonly AnyModel[] = [];
 
 	return {
@@ -123,11 +215,9 @@ export function withRemoteCatalog(
 				dynamicModels.filter((model) => isModelType(model, "chat")),
 			),
 		getAllModels: () => mergeModels(provider.getAllModels?.() ?? provider.getModels(), dynamicModels),
-		// pi.dev serves the catalog, so a stale provider login must not block or fail its refresh.
-		refreshModelsAuth: "configured",
 		refreshModels: async (context) => {
 			const stored = context.stored;
-			const restored = remoteModels(stored, localGeneratedAt).filter((model) => model.provider === provider.id);
+			const restored = (stored?.models ?? []).filter((model) => model.provider === provider.id);
 			if (
 				!(await context.publish({
 					update: () => {
@@ -138,9 +228,6 @@ export function withRemoteCatalog(
 				return;
 			}
 			if (!context.allowNetwork || context.signal.aborted) return;
-			// Skip the request if pi.dev was checked less than REMOTE_CATALOG_REFRESH_INTERVAL_MS ago.
-			// An entry without lastModified (saved by an older pi, or after a failed first request) is
-			// always refetched: remoteModels() ignores it, so waiting would leave the overlay empty.
 			if (
 				!context.force &&
 				stored?.checkedAt !== undefined &&
@@ -150,63 +237,209 @@ export function withRemoteCatalog(
 				return;
 			}
 
-			// Only revalidate when a cached body backs the validator, so a 304 can never
-			// leave the overlay empty.
-			const validator = stored && stored.models.length > 0 ? stored.etag : undefined;
-			const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal, validator);
-			if (context.signal.aborted) return;
-			const checkedAt = Date.now();
-			// Unchanged: dynamicModels already holds the stored overlay, so only the
-			// freshness window moves.
-			if (response.status === 304 && stored) {
-				await context.publish({ persist: { ...stored, checkedAt } });
-				return;
-			}
-			if (response.status === 404 || response.status === 501) {
-				await context.publish({
-					persist: {
-						...(stored ?? { models: [] }),
-						checkedAt,
-						lastModified: 0,
-						etag: undefined,
+			let modelsDevModels: AnyModel[] = restored;
+			let etag = stored?.etag;
+			let lastModified = stored?.lastModified ?? Date.now();
+			let modelsDevFailed = false;
+
+			try {
+				const validator = stored && stored.models.length > 0 ? stored.etag : undefined;
+				const response = await fetchWithRetry(
+					MODELS_DEV_API_URL,
+					{
+						headers: {
+							accept: "application/json",
+							...(validator ? { "if-none-match": validator } : {}),
+						},
+						signal: context.signal,
 					},
-				});
+					{ attemptTimeoutMs: CATALOG_FETCH_TIMEOUT_MS },
+				);
+				if (context.signal.aborted) return;
+				if (response.status === 304 && stored) {
+					modelsDevModels = restored;
+				} else if (response.ok) {
+					const parsed = parseModelsDevCopilotModels(await response.json());
+					if (parsed.length > 0) {
+						modelsDevModels = parsed;
+						etag = response.headers.get("etag") ?? undefined;
+						const parsedLastModified = Date.parse(response.headers.get("last-modified") ?? "");
+						lastModified = Number.isNaN(parsedLastModified) ? Date.now() : parsedLastModified;
+					}
+				} else {
+					modelsDevFailed = true;
+				}
+			} catch {
+				modelsDevFailed = true;
+			}
+
+			if (context.signal.aborted) return;
+
+			const baseline = provider.getAllModels?.() ?? provider.getModels();
+			const knownIds = new Set(
+				[...baseline, ...modelsDevModels].map((model) => `${getModelType(model)}\0${model.id}`),
+			);
+
+			let synthesized: AnyModel[] = [];
+			try {
+				synthesized = await fetchCopilotAccountSynthesizedModels(context, knownIds);
+			} catch {
+				// Best-effort: Copilot /models may be unavailable if unauthenticated or offline.
+			}
+			if (context.signal.aborted) return;
+
+			if (modelsDevFailed && synthesized.length === 0 && restored.length === 0) {
 				return;
 			}
-			if (!response.ok) {
-				// Transient failure: the cached body and its validator stay valid, so keep the
-				// etag and let the next refresh revalidate instead of downloading the catalog.
-				await context.publish({ persist: { ...(stored ?? { models: [] }), checkedAt } });
-				throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
-			}
-			const catalog = await readCatalog(provider.id, response);
-			if (context.signal.aborted) return;
-			const entry: ModelsStoreEntry = { ...catalog, checkedAt };
-			const published = remoteModels(entry, localGeneratedAt);
+
+			const combined = mergeModels(modelsDevModels, synthesized);
+			const effectiveLastModified =
+				localGeneratedAt !== undefined && lastModified <= localGeneratedAt ? localGeneratedAt + 1 : lastModified;
+			const entry: ModelsStoreEntry = {
+				models: combined,
+				checkedAt: Date.now(),
+				lastModified: effectiveLastModified,
+				etag,
+			};
 			await context.publish({
 				persist: entry,
 				update: () => {
-					dynamicModels = published;
+					dynamicModels = combined;
 				},
 			});
 		},
 	};
 }
 
+interface OpenRouterGatewayModelItem extends OpenRouterModel {
+	name?: string;
+	supported_parameters?: string[];
+	architecture?: { modality?: string; input_modalities?: string[]; output_modalities?: string[] };
+}
+
+function parseOpenRouterModalities(values: string[] | undefined): ("text" | "image")[] {
+	const result: ("text" | "image")[] = [];
+	for (const value of values ?? []) {
+		if ((value === "text" || value === "image") && !result.includes(value)) result.push(value);
+	}
+	return result.length > 0 ? result : ["text"];
+}
+
+function parseOpenRouterGatewayModels(
+	listed: readonly OpenRouterGatewayModelItem[],
+	imageListed: readonly OpenRouterGatewayModelItem[],
+	decisionListed: readonly OpenRouterGatewayModelItem[],
+	rootUrl: string,
+): AnyModel[] {
+	const result: AnyModel[] = [];
+	for (const model of listed) {
+		if (typeof model.id !== "string" || !model.id) continue;
+		if (!model.supported_parameters?.includes("tools")) continue;
+		const input: ("text" | "image")[] = ["text"];
+		if (model.architecture?.modality?.includes("image")) input.push("image");
+		const useAnthropicMessages = /^~?anthropic\//.test(model.id) && !model.id.endsWith(":batch");
+		const api = useAnthropicMessages ? "anthropic-messages" : "openai-completions";
+		const chatModel: Model<"anthropic-messages" | "openai-completions"> = {
+			type: "chat",
+			id: model.id,
+			name: typeof model.name === "string" && model.name.trim() ? model.name.trim() : model.id,
+			api,
+			provider: "openrouter",
+			baseUrl: resolveOpenRouterApiBaseUrl(api, rootUrl),
+			reasoning: model.supported_parameters?.includes("reasoning") || false,
+			input,
+			cost: openRouterCost(model.pricing),
+			contextWindow: model.top_provider?.context_length || model.context_length || 4096,
+			maxTokens: model.top_provider?.max_completion_tokens || 4096,
+			...(api === "openai-completions"
+				? {
+						compat: {
+							thinkingFormat: "openrouter",
+							supportsStrictMode: true,
+							...(/^~?anthropic\//.test(model.id) ? { cacheControlFormat: "anthropic" as const } : {}),
+							sendSessionAffinityHeaders: true,
+						},
+					}
+				: {}),
+		};
+		result.push(chatModel);
+	}
+
+	const seenImages = new Set<string>();
+	for (const model of imageListed) {
+		if (typeof model.id !== "string" || !model.id || seenImages.has(model.id)) continue;
+		const output = parseOpenRouterModalities(model.architecture?.output_modalities);
+		if (!output.includes("image")) continue;
+		seenImages.add(model.id);
+		const imageModel: ImageModel<"openrouter-images"> = {
+			type: "image",
+			id: model.id,
+			name: typeof model.name === "string" && model.name.trim() ? model.name.trim() : model.id,
+			api: "openrouter-images",
+			provider: "openrouter",
+			baseUrl: resolveOpenRouterApiBaseUrl("openrouter-images", rootUrl),
+			input: parseOpenRouterModalities(model.architecture?.input_modalities),
+			output,
+			cost: openRouterImageCost(model.pricing),
+		};
+		result.push(imageModel);
+	}
+
+	const seenClassifiers = new Set<string>();
+	for (const model of decisionListed) {
+		if (typeof model.id !== "string" || !model.id || seenClassifiers.has(model.id)) continue;
+		if (!model.architecture?.output_modalities?.includes("decisions")) continue;
+		seenClassifiers.add(model.id);
+		const classifierModel: ClassifierModel<"typesafe-system-one"> = {
+			type: "classifier",
+			id: model.id,
+			name: typeof model.name === "string" && model.name.trim() ? model.name.trim() : model.id,
+			api: "typesafe-system-one",
+			provider: "openrouter",
+			baseUrl: resolveOpenRouterApiBaseUrl("typesafe-system-one", rootUrl),
+			input: parseOpenRouterModalities(model.architecture?.input_modalities),
+			cost: openRouterCost(model.pricing),
+			contextWindow: model.top_provider?.context_length || model.context_length || 4096,
+			compat: { imageInput: "state-image-urls", sendImageOptInHeader: false },
+		};
+		result.push(classifierModel);
+	}
+
+	return result;
+}
+
+async function fetchOpenRouterGatewayList(
+	v1Url: string,
+	query: string,
+	headers: Record<string, string>,
+	signal: AbortSignal,
+): Promise<OpenRouterGatewayModelItem[]> {
+	const response = await fetchWithRetry(
+		`${v1Url}/models${query}`,
+		{
+			headers: { accept: "application/json", ...headers },
+			signal,
+		},
+		{ attemptTimeoutMs: CATALOG_FETCH_TIMEOUT_MS },
+	);
+	if (!response.ok) return [];
+	const body: unknown = await response.json();
+	const data = asRecord(body)?.data;
+	return Array.isArray(data) ? (data as OpenRouterGatewayModelItem[]) : [];
+}
+
+/** Replaces the catalog with a credential-specific model list. */
+export type PersonalizeCatalog = (
+	catalog: readonly AnyModel[],
+	context: RefreshModelsContext,
+) => Promise<readonly AnyModel[]>;
+
 /**
- * Like `withRemoteCatalog`, but on each network refresh the catalog (built-in models plus a newer
- * pi.dev catalog) is passed through `personalize` and the result is saved. The saved entry holds
- * the personalized list, not the pi.dev catalog, and replaces the catalog, including offline.
- * The refresh interval and etag revalidation are skipped. An empty list (nothing saved yet, or an
- * empty catalog saved by an older pi after a failed or missing pi.dev catalog) falls back to the
- * built-in models.
+ * Refresh OpenRouter models directly through the configured Cloudflare AI Gateway
+ * (`{gatewayRoot}/v1/models` + optional `/v1/models/user` personalization), with local
+ * `ModelsStore` caching and static fallback. Never contacts `pi.dev`.
  */
-export function withPersonalizedCatalog(
-	provider: Provider,
-	personalize: PersonalizeCatalog,
-	catalogBaseUrl: string = DEFAULT_CATALOG_BASE_URL,
-	localGeneratedAt?: number,
-): Provider {
+export function withOpenRouterLiveCatalog(provider: Provider, personalize: PersonalizeCatalog): Provider {
 	let personalModels: readonly AnyModel[] = [];
 	const builtinModels = (): readonly AnyModel[] => provider.getAllModels?.() ?? provider.getModels();
 	const getAllModels = (): readonly AnyModel[] => (personalModels.length > 0 ? personalModels : builtinModels());
@@ -216,7 +449,8 @@ export function withPersonalizedCatalog(
 		getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
 		getAllModels,
 		refreshModels: async (context) => {
-			const restored = (context.stored?.models ?? []).filter((model) => model.provider === provider.id);
+			const stored = context.stored;
+			const restored = (stored?.models ?? []).filter((model) => model.provider === provider.id);
 			if (
 				!(await context.publish({
 					update: () => {
@@ -227,16 +461,45 @@ export function withPersonalizedCatalog(
 				return;
 			}
 			if (!context.allowNetwork || context.signal.aborted) return;
-
-			const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal);
-			if (context.signal.aborted) return;
-			let remote: readonly AnyModel[] = [];
-			if (response.status !== 404 && response.status !== 501) {
-				if (!response.ok) throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
-				const catalog = await readCatalog(provider.id, response);
-				if (isNewer(catalog.lastModified, localGeneratedAt)) remote = catalog.models;
+			if (
+				!context.force &&
+				stored?.checkedAt !== undefined &&
+				restored.length > 0 &&
+				Date.now() - stored.checkedAt < REMOTE_CATALOG_REFRESH_INTERVAL_MS
+			) {
+				return;
 			}
-			const personalized = await personalize(mergeModels(builtinModels(), remote), context);
+
+			const credentialEnv = context.credential?.type === "api_key" ? context.credential.env : undefined;
+			const apiKey =
+				context.credential?.type === "oauth"
+					? context.credential.access
+					: context.credential?.key?.trim() || undefined;
+			const rootUrl = resolveOpenRouterRootUrl(credentialEnv, context.baseUrl);
+			const v1Url = `${rootUrl}/v1`;
+			const headers = buildOpenRouterGatewayHeaders({ apiKey, env: credentialEnv });
+
+			let remote: readonly AnyModel[] = [];
+			try {
+				const [listed, imageListed, decisionListed] = await Promise.all([
+					fetchOpenRouterGatewayList(v1Url, "", headers, context.signal),
+					fetchOpenRouterGatewayList(v1Url, "?output_modalities=image", headers, context.signal),
+					fetchOpenRouterGatewayList(v1Url, "?output_modalities=decisions", headers, context.signal),
+				]);
+				if (context.signal.aborted) return;
+				remote = parseOpenRouterGatewayModels(listed, imageListed, decisionListed, rootUrl);
+			} catch {
+				// Fall back to built-in catalog when gateway /models is unreachable.
+			}
+
+			const merged = mergeModels(builtinModels(), remote);
+			let personalized: readonly AnyModel[] = merged;
+			try {
+				personalized = await personalize(merged, context);
+			} catch {
+				// If /models/user fails, keep the gateway/static catalog instead of wiping models.
+				personalized = merged;
+			}
 			if (context.signal.aborted) return;
 			await context.publish({
 				persist: { models: personalized, checkedAt: Date.now() },
