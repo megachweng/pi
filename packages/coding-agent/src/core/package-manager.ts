@@ -38,7 +38,7 @@ import type { Readable } from "node:stream";
 import ignore from "ignore";
 import { minimatch } from "minimatch";
 import { gt, maxSatisfying, rcompare, satisfies, valid, validRange } from "semver";
-import { CONFIG_DIR_NAME } from "../config.ts";
+import { CONFIG_DIR_NAME, getBundledPackagesDir } from "../config.ts";
 import { spawnProcess, spawnProcessSync, waitForChildProcess } from "../utils/child-process.ts";
 import { type GitSource, parseGitUrl } from "../utils/git.ts";
 import {
@@ -157,6 +157,11 @@ export interface ConfiguredPackage {
 	installedPath?: string;
 }
 
+export interface BundledPackage {
+	source: string;
+	installedPath: string;
+}
+
 export interface PackageManager {
 	resolve(onMissing?: (source: string) => Promise<MissingSourceAction>): Promise<ResolvedPaths>;
 	install(source: string, options?: { local?: boolean }): Promise<void>;
@@ -165,6 +170,8 @@ export interface PackageManager {
 	removeAndPersist(source: string, options?: { local?: boolean }): Promise<boolean>;
 	update(source?: string): Promise<void>;
 	listConfiguredPackages(): ConfiguredPackage[];
+	/** Packages shipped with the build that no settings entry replaces. */
+	listBundledPackages(): BundledPackage[];
 	resolveExtensionSources(
 		sources: string[],
 		options?: { local?: boolean; temporary?: boolean },
@@ -192,6 +199,8 @@ interface PackageManagerOptions {
 	commandOutput?: PackageCommandOutput;
 	/** Names of built-in extensions, resolved as `builtin:<name>` extension resources. */
 	builtinExtensions?: string[];
+	/** npm install root of the packages shipped with the build. Default: `getBundledPackagesDir()`. */
+	bundledPackagesDir?: string;
 }
 
 type SourceScope = "user" | "project" | "temporary";
@@ -910,11 +919,28 @@ function applyAutoloadDisabledPatterns(allPaths: string[], patterns: string[], b
 	return result;
 }
 
+/**
+ * Names of the npm packages installed in the bundled install root. They are the dependencies of its
+ * `package.json`; a source checkout or npm install of pi has no such root and so no bundled packages.
+ */
+function readBundledPackageNames(bundledPackagesDir: string): string[] {
+	const manifestPath = join(bundledPackagesDir, "package.json");
+	if (!existsSync(manifestPath)) return [];
+	const manifest = JSON.parse(stripBom(readFileSync(manifestPath, "utf-8"))) as {
+		dependencies?: Record<string, string>;
+	};
+	return Object.keys(manifest.dependencies ?? {}).filter((name) =>
+		existsSync(join(bundledPackagesDir, "node_modules", name)),
+	);
+}
+
 export class DefaultPackageManager implements PackageManager {
 	private cwd: string;
 	private agentDir: string;
 	private settingsManager: SettingsManager;
 	private builtinExtensions: string[];
+	private bundledPackagesDir: string;
+	private bundledPackageNames: string[];
 	private globalNpmRoot: string | undefined;
 	private globalNpmRootCommandKey: string | undefined;
 	private progressCallback: ProgressCallback | undefined;
@@ -925,6 +951,8 @@ export class DefaultPackageManager implements PackageManager {
 		this.agentDir = resolvePath(options.agentDir);
 		this.settingsManager = options.settingsManager;
 		this.builtinExtensions = options.builtinExtensions ?? [];
+		this.bundledPackagesDir = options.bundledPackagesDir ?? getBundledPackagesDir();
+		this.bundledPackageNames = readBundledPackageNames(this.bundledPackagesDir);
 		this.commandOutput = options.commandOutput ?? "inherit";
 	}
 
@@ -1033,6 +1061,11 @@ export class DefaultPackageManager implements PackageManager {
 		for (const pkg of globalSettings.packages ?? []) {
 			allPackages.push({ pkg, scope: "user" });
 		}
+		// Bundled packages act as user packages listed last: a settings entry for the same package
+		// replaces the implicit one, so its filters (or its own installed version) apply instead.
+		for (const name of this.bundledPackageNames) {
+			allPackages.push({ pkg: `npm:${name}`, scope: "user" });
+		}
 
 		// Dedupe: project scope wins over global for same package identity
 		const packageSources = this.dedupePackages(allPackages);
@@ -1134,6 +1167,19 @@ export class DefaultPackageManager implements PackageManager {
 		}
 
 		return configuredPackages;
+	}
+
+	listBundledPackages(): BundledPackage[] {
+		const configured = new Set<string>();
+		for (const pkg of this.settingsManager.getGlobalSettings().packages ?? []) {
+			configured.add(this.getPackageIdentity(this.getPackageSourceString(pkg), "user"));
+		}
+		for (const pkg of this.settingsManager.getProjectSettings().packages ?? []) {
+			configured.add(this.getPackageIdentity(this.getPackageSourceString(pkg), "project"));
+		}
+		return this.bundledPackageNames
+			.filter((name) => !configured.has(`npm:${name}`))
+			.map((name) => ({ source: `npm:${name}`, installedPath: this.getBundledNpmInstallPath(name) }));
 	}
 
 	async install(source: string, options?: { local?: boolean }): Promise<void> {
@@ -2382,8 +2428,16 @@ export class DefaultPackageManager implements PackageManager {
 		if (scope !== "user" || existsSync(managedPath)) {
 			return managedPath;
 		}
+		// The copy shipped with the build stands in until the user installs their own.
+		if (this.bundledPackageNames.includes(source.name)) {
+			return this.getBundledNpmInstallPath(source.name);
+		}
 		const legacyPath = this.getLegacyGlobalNpmInstallPath(source);
 		return legacyPath && existsSync(legacyPath) ? legacyPath : managedPath;
+	}
+
+	private getBundledNpmInstallPath(packageName: string): string {
+		return join(this.bundledPackagesDir, "node_modules", packageName);
 	}
 
 	private getGitInstallPath(source: GitSource, scope: SourceScope): string {

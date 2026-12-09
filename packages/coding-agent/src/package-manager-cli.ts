@@ -592,7 +592,9 @@ export async function handlePackageCommand(
 				const userPackages = configuredPackages.filter((pkg) => pkg.scope === "user");
 				const projectPackages = configuredPackages.filter((pkg) => pkg.scope === "project");
 
-				if (configuredPackages.length === 0) {
+				const bundledPackages = packageManager.listBundledPackages();
+
+				if (configuredPackages.length === 0 && bundledPackages.length === 0) {
 					console.log(chalk.dim("No packages installed."));
 					return true;
 				}
@@ -604,6 +606,15 @@ export async function handlePackageCommand(
 						console.log(chalk.dim(`    ${pkg.installedPath}`));
 					}
 				};
+
+				if (bundledPackages.length > 0) {
+					console.log(chalk.bold("Bundled packages:"));
+					for (const pkg of bundledPackages) {
+						console.log(`  ${pkg.source}`);
+						console.log(chalk.dim(`    ${pkg.installedPath}`));
+					}
+					if (configuredPackages.length > 0) console.log();
+				}
 
 				if (userPackages.length > 0) {
 					console.log(chalk.bold("User packages:"));

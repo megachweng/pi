@@ -578,12 +578,16 @@ class ResourceList implements Component, Focusable {
 			scope === "project" ? this.settingsManager.getProjectSettings() : this.settingsManager.getGlobalSettings();
 
 		const packages = [...(settings.packages ?? [])] as PackageSource[];
-		const pkgIndex = packages.findIndex((pkg) => {
+		let pkgIndex = packages.findIndex((pkg) => {
 			const source = typeof pkg === "string" ? pkg : pkg.source;
 			return source === item.metadata.source;
 		});
 
-		if (pkgIndex === -1) return;
+		// A package without a settings entry is one shipped with the build: give it an entry to hold the filter.
+		if (pkgIndex === -1) {
+			pkgIndex = packages.length;
+			packages.push(item.metadata.source);
+		}
 
 		let pkg = packages[pkgIndex];
 

@@ -3261,4 +3261,83 @@ export default function(api) { api.registerTool({ name: "test", description: "te
 			await expect(capturePromise).resolves.toBe("abc123");
 		});
 	});
+
+	describe("bundled packages", () => {
+		let bundledDir: string;
+		let bundledExtension: string;
+		let runCommand: ReturnType<typeof vi.fn<PackageManagerInternals["runCommand"]>>;
+
+		const createManager = () => {
+			const manager = new DefaultPackageManager({
+				cwd: tempDir,
+				agentDir,
+				settingsManager,
+				bundledPackagesDir: bundledDir,
+			});
+			// Any npm call would mean a bundled package was treated as missing.
+			runCommand = vi.fn<PackageManagerInternals["runCommand"]>(async () => {
+				throw new Error("unexpected package manager command");
+			});
+			(manager as unknown as PackageManagerInternals).runCommand = runCommand;
+			return manager;
+		};
+
+		const writePackage = (root: string, marker: string) => {
+			mkdirSync(join(root, "extensions"), { recursive: true });
+			writeFileSync(
+				join(root, "package.json"),
+				JSON.stringify({ name: "pi-shipped", version: "1.0.0", pi: { extensions: ["./extensions/index.ts"] } }),
+			);
+			writeFileSync(join(root, "extensions", "index.ts"), `// ${marker}\nexport default function () {}\n`);
+		};
+
+		beforeEach(() => {
+			bundledDir = join(tempDir, "bundled-packages");
+			const packageRoot = join(bundledDir, "node_modules", "pi-shipped");
+			writePackage(packageRoot, "bundled");
+			writeFileSync(
+				join(bundledDir, "package.json"),
+				JSON.stringify({ dependencies: { "pi-shipped": "1.0.0", "pi-not-installed": "1.0.0" } }),
+			);
+			bundledExtension = join(packageRoot, "extensions", "index.ts");
+		});
+
+		it("loads a bundled package as a user package without installing it", async () => {
+			const manager = createManager();
+			const result = await manager.resolve();
+
+			const extension = result.extensions.find((r) => r.path === bundledExtension);
+			expect(extension?.enabled).toBe(true);
+			expect(extension?.metadata).toMatchObject({ source: "npm:pi-shipped", scope: "user", origin: "package" });
+			expect(result.installFailures).toEqual([]);
+			expect(runCommand).not.toHaveBeenCalled();
+		});
+
+		it("lists only the packages present in the bundled install root", () => {
+			expect(createManager().listBundledPackages()).toEqual([
+				{ source: "npm:pi-shipped", installedPath: join(bundledDir, "node_modules", "pi-shipped") },
+			]);
+		});
+
+		it("applies the filter of a settings entry to the bundled copy", async () => {
+			settingsManager.setPackages([{ source: "npm:pi-shipped", extensions: [] }]);
+			const manager = createManager();
+			const result = await manager.resolve();
+
+			expect(result.extensions.some((r) => isDisabled(r, "pi-shipped/extensions/index.ts"))).toBe(true);
+			expect(result.extensions.some((r) => r.enabled && r.path === bundledExtension)).toBe(false);
+			expect(manager.listBundledPackages()).toEqual([]);
+			expect(runCommand).not.toHaveBeenCalled();
+		});
+
+		it("prefers the copy the user installed over the bundled one", async () => {
+			const managedRoot = join(agentDir, "npm", "node_modules", "pi-shipped");
+			writePackage(managedRoot, "managed");
+			settingsManager.setPackages(["npm:pi-shipped"]);
+			const result = await createManager().resolve();
+
+			expect(result.extensions.map((r) => r.path)).toContain(join(managedRoot, "extensions", "index.ts"));
+			expect(result.extensions.map((r) => r.path)).not.toContain(bundledExtension);
+		});
+	});
 });

@@ -430,6 +430,14 @@ export function getPackageDir(): string {
 }
 
 /**
+ * Get path to the extension packages shipped with the portable build: an npm install root
+ * (`package.json` + `node_modules/`). Only `npm run build:portable` creates it.
+ */
+export function getBundledPackagesDir(): string {
+	return join(getPackageDir(), "bundled-packages");
+}
+
+/**
  * Get path to built-in themes directory (shipped with package)
  * - For Bun binary: theme/ next to executable
  * - For Node.js (dist/): dist/modes/interactive/theme/

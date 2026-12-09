@@ -83,6 +83,28 @@ Overrides and custom models remain supported in `~/.pi/agent/models.json`.
 
 If missing, `pi-lite` warns/errors with instructions to configure the path manually.
 
+## Bundled Extension Packages
+
+The portable bundle ships these packages in `bundled-packages/`, so they load without `pi install` and without npm access on the target machine:
+
+- `pi-open-tui`
+- `pi-subagents`
+- `@juicesharp/rpiv-ask-user-question`
+- `@juicesharp/rpiv-todo`
+- `pi-context-view` (`/context`: what fills the context window)
+- `pi-btw` (`/btw`: side conversation that does not interrupt the main run)
+
+Versions are pinned in `scripts/portable-packages/package.json` and its `package-lock.json`. To change a version or add a package, edit that file, run `npm install --package-lock-only --ignore-scripts --legacy-peer-deps` in `scripts/portable-packages/`, and rebuild.
+
+Bundled packages behave like user packages and show up in `pi list` under "Bundled packages". A `packages` entry for the same package in `settings.json` replaces the implicit one:
+
+- Disable resources with `pi config`, or by hand: `{ "source": "npm:pi-subagents", "extensions": [], "skills": [], "prompts": [] }`.
+- `pi install npm:<name>` installs your own copy into `~/.pi/agent/npm/`, which then wins over the bundled copy. `pi remove` returns to the bundled copy.
+
+Bundled packages without a settings entry are never updated or checked against the npm registry.
+
+Extensions that start pi out of process (pi-subagents' background children and workflows) import pi's SDK by package name. The portable bundle therefore also ships `dist/sdk/` and package entries for `@earendil-works/pi-coding-agent`, `pi-ai`, `pi-agent-core`, `pi-tui` and `typebox` in `node_modules/`, built from the same sources as the CLI.
+
 ## Building & Running the Portable Bundle
 
 Build on a machine with Node >= 22.19:
@@ -95,6 +117,8 @@ npm run build:portable
 This creates a self-contained directory at `dist/pi-lite/` containing:
 - Bundled ESM CLI (`cli.js`, `cli-runtime.js`, lazy chunks, workers)
 - `pi.cmd` Windows wrapper script
+- pi SDK packages for out-of-process extensions (`dist/sdk/`, `node_modules/@earendil-works/*`, `node_modules/typebox`)
+- Bundled extension packages (`bundled-packages/`, installed with `npm ci --ignore-scripts`; this build step needs npm registry access)
 - Minimal runtime assets (`jiti`, `@silvia-odwyer/photon-node` WASM, `quickjs-wasi` WASM, `pi-tui` prebuilt `.node` addons, themes, `export-html` assets)
 
 Copy `dist/pi-lite/` to the target Windows machine and run:

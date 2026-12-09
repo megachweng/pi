@@ -1,0 +1,13 @@
+{
+	"name": "pi-lite-bundled-packages",
+	"private": true,
+	"description": "Extension packages shipped inside the pi-lite portable bundle. build:portable installs them from the lockfile.",
+	"dependencies": {
+		"@juicesharp/rpiv-ask-user-question": "2.16.0",
+		"@juicesharp/rpiv-todo": "2.16.0",
+		"pi-btw": "0.9.0",
+		"pi-context-view": "0.9.1",
+		"pi-open-tui": "0.4.10",
+		"pi-subagents": "0.90.0"
+	}
+}
