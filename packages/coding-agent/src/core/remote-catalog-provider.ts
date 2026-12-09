@@ -9,6 +9,7 @@ import {
 	type ModelType,
 	type Provider,
 	type RefreshModelsContext,
+	type ThinkingLevelMap,
 } from "@earendil-works/pi-ai";
 import {
 	COPILOT_DEFAULT_BASE_URL,
@@ -41,12 +42,63 @@ function mergeModels<TModel extends AnyModel>(baseline: readonly TModel[], dynam
 	return [...merged.values()];
 }
 
+function mergeCopilotModels<TModel extends AnyModel>(
+	baseline: readonly TModel[],
+	dynamic: readonly TModel[],
+): TModel[] {
+	const merged = new Map<string, TModel>();
+	for (const model of baseline) {
+		merged.set(`${getModelType(model)}\0${model.id}`, model);
+	}
+	for (const model of dynamic) {
+		const key = `${getModelType(model)}\0${model.id}`;
+		const existing = merged.get(key);
+		if (!existing || !isModelType(existing, "chat") || !isModelType(model, "chat")) {
+			merged.set(key, model);
+			continue;
+		}
+		merged.set(key, {
+			...existing,
+			name: model.name || existing.name,
+			contextWindow: Math.max(existing.contextWindow, model.contextWindow),
+			maxTokens: Math.max(existing.maxTokens, model.maxTokens),
+			reasoning: existing.reasoning || model.reasoning,
+			input: model.input.includes("image") || !existing.input.includes("image") ? model.input : existing.input,
+			...(!existing.thinkingLevelMap && model.thinkingLevelMap ? { thinkingLevelMap: model.thinkingLevelMap } : {}),
+		} as TModel);
+	}
+	return [...merged.values()];
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
 
 function asNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function firstWritePrice(write: unknown): number | undefined {
+	if (typeof write === "number" && Number.isFinite(write)) return write;
+	const rec = asRecord(write);
+	if (!rec) return undefined;
+	for (const value of Object.values(rec)) {
+		if (typeof value === "number" && Number.isFinite(value)) return value;
+	}
+	return undefined;
+}
+
+const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+function buildEffortThinkingLevelMap(effortValues: readonly string[]): ThinkingLevelMap | undefined {
+	if (effortValues.length === 0) return undefined;
+	const supported = new Set(effortValues);
+	if (!THINKING_LEVELS.some((level) => supported.has(level)) && !supported.has("none")) return undefined;
+	const map: ThinkingLevelMap = { off: supported.has("none") ? "none" : null };
+	for (const level of THINKING_LEVELS) {
+		map[level] = supported.has(level) ? level : null;
+	}
+	return map;
 }
 
 const ALLOWED_MODELS_DEV_TYPES = new Set(["chat", "llm"]);
@@ -71,25 +123,47 @@ function parseModelsDevCopilotModels(
 		}
 
 		const capabilities = asRecord(item.capabilities);
-		const toolCall = item.tool_call ?? capabilities?.tool_call;
+		const toolsCap = asRecord(capabilities?.tools);
+		const toolCall = toolsCap?.supported ?? item.tool_call ?? capabilities?.tool_call;
 		if (toolCall === false) continue;
 
 		const api = inferCopilotChatApi(id);
 		const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
 		const modalities = asRecord(item.modalities);
 		const inputModalities = Array.isArray(modalities?.input) ? modalities.input : [];
-		const input: ("text" | "image")[] = inputModalities.includes("image") ? ["text", "image"] : ["text"];
+		const hasImage = inputModalities.some((m) => typeof m === "string" && (m === "image" || m.startsWith("image/")));
+		const input: ("text" | "image")[] = hasImage ? ["text", "image"] : ["text"];
 
 		const limit = asRecord(item.limit);
 		const contextWindow = asNumber(limit?.context) || 128000;
 		const maxTokens = asNumber(limit?.output) || 8192;
 
 		const cost = asRecord(item.cost);
-		const cacheWriteCost = Array.isArray(cost?.cache_write)
-			? asNumber(asRecord(cost.cache_write[0])?.price)
-			: asNumber(cost?.cache_write);
+		const textCost = asRecord(cost?.text);
+		const textInput = asRecord(textCost?.input);
+		const textOutput = asRecord(textCost?.output);
+		const textCache = asRecord(textInput?.cache);
+		const explicitCache = asRecord(textCache?.explicit);
+		const inputCost = asNumber(textInput?.price) ?? asNumber(cost?.input) ?? 0;
+		const outputCost = asNumber(textOutput?.price) ?? asNumber(cost?.output) ?? 0;
+		const cacheReadCost = asNumber(textCache?.read) ?? asNumber(cost?.cache_read) ?? 0;
+		const cacheWriteCost =
+			firstWritePrice(textCache?.write) ??
+			firstWritePrice(explicitCache?.write) ??
+			(Array.isArray(cost?.cache_write)
+				? asNumber(asRecord(cost.cache_write[0])?.price)
+				: asNumber(cost?.cache_write)) ??
+			0;
 
-		const reasoning = item.reasoning === true || capabilities?.reasoning === true;
+		const reasoningCap = asRecord(capabilities?.reasoning);
+		const reasoning = reasoningCap?.supported === true || item.reasoning === true || capabilities?.reasoning === true;
+		const effortValues = Array.isArray(reasoningCap?.effort)
+			? reasoningCap.effort.filter((value): value is string => typeof value === "string")
+			: [];
+		const thinkingLevelMap =
+			reasoning && (api === "openai-responses" || (api === "openai-completions" && effortValues.length > 0))
+				? buildEffortThinkingLevelMap(effortValues)
+				: undefined;
 
 		results.push({
 			type: "chat",
@@ -99,12 +173,13 @@ function parseModelsDevCopilotModels(
 			provider: "github-copilot",
 			baseUrl: COPILOT_DEFAULT_BASE_URL,
 			reasoning,
+			...(thinkingLevelMap ? { thinkingLevelMap } : {}),
 			input,
 			cost: {
-				input: asNumber(cost?.input) ?? 0,
-				output: asNumber(cost?.output) ?? 0,
-				cacheRead: asNumber(cost?.cache_read) ?? 0,
-				cacheWrite: cacheWriteCost ?? 0,
+				input: inputCost,
+				output: outputCost,
+				cacheRead: cacheReadCost,
+				cacheWrite: cacheWriteCost,
 			},
 			contextWindow,
 			maxTokens,
@@ -113,7 +188,13 @@ function parseModelsDevCopilotModels(
 				? { compat: { supportsStrictTools: true } }
 				: api === "openai-responses"
 					? { compat: { supportsStrictMode: true } }
-					: { compat: { supportsStore: false, supportsStrictMode: true } }),
+					: {
+							compat: {
+								supportsStore: false,
+								supportsStrictMode: true,
+								supportsReasoningEffort: effortValues.length > 0,
+							},
+						}),
 		});
 	}
 	return results;
@@ -210,11 +291,11 @@ export function withGitHubCopilotLiveCatalog(provider: Provider, localGeneratedA
 	return {
 		...provider,
 		getModels: () =>
-			mergeModels(
+			mergeCopilotModels(
 				provider.getModels(),
 				dynamicModels.filter((model) => isModelType(model, "chat")),
 			),
-		getAllModels: () => mergeModels(provider.getAllModels?.() ?? provider.getModels(), dynamicModels),
+		getAllModels: () => mergeCopilotModels(provider.getAllModels?.() ?? provider.getModels(), dynamicModels),
 		refreshModels: async (context) => {
 			const stored = context.stored;
 			const restored = (stored?.models ?? []).filter((model) => model.provider === provider.id);
@@ -228,8 +309,13 @@ export function withGitHubCopilotLiveCatalog(provider: Provider, localGeneratedA
 				return;
 			}
 			if (!context.allowNetwork || context.signal.aborted) return;
+			// Self-heal caches written by the old v1 parser where every chat model had reasoning: false.
+			const restoredChatModels = restored.filter((model) => isModelType(model, "chat"));
+			const hasCorruptedReasoningCache =
+				restoredChatModels.length > 0 && restoredChatModels.every((model) => !model.reasoning);
 			if (
 				!context.force &&
+				!hasCorruptedReasoningCache &&
 				stored?.checkedAt !== undefined &&
 				stored.lastModified !== undefined &&
 				Date.now() - stored.checkedAt < REMOTE_CATALOG_REFRESH_INTERVAL_MS
@@ -243,7 +329,8 @@ export function withGitHubCopilotLiveCatalog(provider: Provider, localGeneratedA
 			let modelsDevFailed = false;
 
 			try {
-				const validator = stored && stored.models.length > 0 ? stored.etag : undefined;
+				const validator =
+					!hasCorruptedReasoningCache && stored && stored.models.length > 0 ? stored.etag : undefined;
 				const response = await fetchWithRetry(
 					MODELS_DEV_API_URL,
 					{

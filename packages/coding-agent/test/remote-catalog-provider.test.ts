@@ -1,4 +1,4 @@
-import { createModels, InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { createModels, InMemoryCredentialStore, InMemoryModelsStore, isModelType } from "@earendil-works/pi-ai";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { openrouterProvider, personalizeOpenRouterCatalog } from "@earendil-works/pi-ai/providers/openrouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -159,5 +159,167 @@ describe("whitelisted live catalog refresh (models.dev, Copilot /models, Cloudfl
 		expect(claude?.baseUrl).toBe(gatewayRoot);
 		expect(gpt?.api).toBe("openai-completions");
 		expect(gpt?.baseUrl).toBe(`${gatewayRoot}/v1`);
+	});
+
+	it("parses models.dev v2 capabilities.reasoning, effort, tools, and cost for GitHub Copilot", async () => {
+		globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url.startsWith("https://models.dev/")) {
+				return new Response(
+					JSON.stringify({
+						"github-copilot": {
+							models: {
+								"gpt-6-v2": {
+									id: "gpt-6-v2",
+									type: "chat",
+									name: "GPT-6 v2",
+									modalities: { input: ["text", "image"], output: ["text"] },
+									capabilities: {
+										tools: { supported: true },
+										reasoning: {
+											supported: true,
+											effort: ["none", "low", "medium", "high", "xhigh"],
+										},
+									},
+									limit: { context: 400000, output: 64000 },
+									cost: {
+										text: {
+											input: { price: 2.5, cache: { read: 0.25, write: { "5m": 3.125 } } },
+											output: { price: 10 },
+										},
+									},
+								},
+								"no-tools-model": {
+									id: "no-tools-model",
+									type: "chat",
+									name: "No Tools",
+									modalities: { input: ["text"], output: ["text"] },
+									capabilities: {
+										tools: { supported: false },
+										reasoning: { supported: true },
+									},
+								},
+							},
+						},
+					}),
+					{ status: 200, headers: { "content-type": "application/json", etag: '"v2"' } },
+				);
+			}
+			if (url.endsWith("/models")) {
+				return new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			throw new Error(`Unexpected URL: ${url}`);
+		}) as unknown as typeof globalThis.fetch;
+
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("github-copilot", async () => ({
+			type: "oauth",
+			refresh: "gho_r",
+			access: "tid=1;proxy-ep=proxy.enterprise.githubcopilot.com",
+			expires: Date.now() + 3_600_000,
+		}));
+		const models = createModels({
+			credentials,
+			modelsStore: new InMemoryModelsStore(),
+		});
+		models.setProvider(withGitHubCopilotLiveCatalog(githubCopilotProvider()));
+		await models.refresh({ allowNetwork: true, force: true });
+
+		const gpt6 = models.getModel("github-copilot", "gpt-6-v2");
+		expect(gpt6).toBeDefined();
+		expect(gpt6?.reasoning).toBe(true);
+		expect(gpt6?.input).toEqual(["text", "image"]);
+		expect(gpt6?.cost).toEqual({ input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 3.125 });
+		expect(gpt6?.thinkingLevelMap).toEqual({
+			off: "none",
+			minimal: null,
+			low: "low",
+			medium: "medium",
+			high: "high",
+			xhigh: "xhigh",
+			max: null,
+		});
+		expect(models.getModel("github-copilot", "no-tools-model")).toBeUndefined();
+	});
+
+	it("preserves built-in Copilot reasoning metadata and self-heals a corrupted model_store cache", async () => {
+		const baselineProvider = githubCopilotProvider();
+		const baselineReasoningModel = baselineProvider.getModels().find((m) => m.reasoning);
+		expect(baselineReasoningModel).toBeDefined();
+
+		const store = new InMemoryModelsStore();
+		await store.write("github-copilot", {
+			models: [
+				{
+					...baselineReasoningModel!,
+					reasoning: false,
+					thinkingLevelMap: undefined,
+				},
+			],
+			checkedAt: Date.now(),
+			lastModified: Date.now(),
+			etag: '"stale-broken-etag"',
+		});
+
+		const seenIfNoneMatch: (string | null)[] = [];
+		globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url.startsWith("https://models.dev/")) {
+				const headers = new Headers(init?.headers);
+				seenIfNoneMatch.push(headers.get("if-none-match"));
+				return new Response(
+					JSON.stringify({
+						"github-copilot": {
+							models: {
+								[baselineReasoningModel!.id]: {
+									id: baselineReasoningModel!.id,
+									type: "chat",
+									name: baselineReasoningModel!.name,
+									modalities: { input: ["text"], output: ["text"] },
+									capabilities: {
+										tools: { supported: true },
+										reasoning: { supported: true, effort: ["low", "medium", "high"] },
+									},
+								},
+							},
+						},
+					}),
+					{ status: 200, headers: { "content-type": "application/json", etag: '"healed-etag"' } },
+				);
+			}
+			if (url.endsWith("/models")) {
+				return new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			throw new Error(`Unexpected URL: ${url}`);
+		}) as unknown as typeof globalThis.fetch;
+
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("github-copilot", async () => ({
+			type: "oauth",
+			refresh: "gho_r",
+			access: "tid=1;proxy-ep=proxy.enterprise.githubcopilot.com",
+			expires: Date.now() + 3_600_000,
+		}));
+		const models = createModels({ credentials, modelsStore: store });
+		models.setProvider(withGitHubCopilotLiveCatalog(githubCopilotProvider()));
+
+		// Even before network refresh, built-in reasoning metadata is preserved.
+		await models.refresh({ allowNetwork: false });
+		const offlineModel = models.getModel("github-copilot", baselineReasoningModel!.id);
+		expect(offlineModel?.reasoning).toBe(true);
+		expect(offlineModel?.thinkingLevelMap).toEqual(baselineReasoningModel!.thinkingLevelMap);
+
+		// When online with force: false, the corrupted cache bypasses the 4h throttle and omits If-None-Match.
+		await models.refresh({ allowNetwork: true, force: false });
+		expect(seenIfNoneMatch).toEqual([null]);
+		const healedStore = await store.read("github-copilot");
+		const healedCached = healedStore?.models.find((m) => m.id === baselineReasoningModel!.id);
+		expect(healedCached && isModelType(healedCached, "chat") && healedCached.reasoning).toBe(true);
 	});
 });
