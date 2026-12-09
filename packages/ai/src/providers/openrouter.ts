@@ -1,5 +1,6 @@
 import { anthropicMessagesApi } from "../api/anthropic-messages.lazy.ts";
 import { openAICompletionsApi } from "../api/openai-completions.lazy.ts";
+import { openrouterChatImagesApi } from "../api/openrouter-chat-images.lazy.ts";
 import { openrouterImagesApi } from "../api/openrouter-images.lazy.ts";
 import { typesafeSystemOneApi } from "../api/typesafe-system-one.lazy.ts";
 import type { ApiKeyAuth, ApiKeyCredential, AuthContext, ModelAuth } from "../auth/types.ts";
@@ -214,7 +215,10 @@ export function openrouterProvider(): Provider<"anthropic-messages" | "openai-co
 			"anthropic-messages": openRouterGatewayStreams(anthropicMessagesApi()),
 			"openai-completions": openRouterGatewayStreams(openAICompletionsApi()),
 		},
-		images: { "openrouter-images": openRouterGatewayImages(openrouterImagesApi()) },
+		images: {
+			"openrouter-chat-images": openRouterGatewayImages(openrouterChatImagesApi()),
+			"openrouter-images": openRouterGatewayImages(openrouterImagesApi()),
+		},
 		// OpenRouter serves TypeSafe's System One protocol at /v1/systemone.
 		classifiers: { "typesafe-system-one": openRouterGatewayClassifier(typesafeSystemOneApi()) },
 	});

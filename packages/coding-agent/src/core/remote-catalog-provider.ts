@@ -401,6 +401,7 @@ export function withGitHubCopilotLiveCatalog(provider: Provider, localGeneratedA
 interface OpenRouterGatewayModelItem extends OpenRouterModel {
 	name?: string;
 	supported_parameters?: string[];
+	endpoints?: string[];
 	architecture?: { modality?: string; input_modalities?: string[]; output_modalities?: string[] };
 }
 
@@ -458,13 +459,19 @@ function parseOpenRouterGatewayModels(
 		const output = parseOpenRouterModalities(model.architecture?.output_modalities);
 		if (!output.includes("image")) continue;
 		seenImages.add(model.id);
-		const imageModel: ImageModel<"openrouter-images"> = {
+		// Same rule as the catalog build (packages/ai/catalog/sources/openrouter.ts): models served only by
+		// `POST /images` use `openrouter-images`, the rest the chat completions image API.
+		const api =
+			model.endpoints?.includes("/api/v1/images") && !model.endpoints.includes("/api/v1/chat/completions")
+				? "openrouter-images"
+				: "openrouter-chat-images";
+		const imageModel: ImageModel<"openrouter-chat-images" | "openrouter-images"> = {
 			type: "image",
 			id: model.id,
 			name: typeof model.name === "string" && model.name.trim() ? model.name.trim() : model.id,
-			api: "openrouter-images",
+			api,
 			provider: "openrouter",
-			baseUrl: resolveOpenRouterApiBaseUrl("openrouter-images", rootUrl),
+			baseUrl: resolveOpenRouterApiBaseUrl(api, rootUrl),
 			input: parseOpenRouterModalities(model.architecture?.input_modalities),
 			output,
 			cost: openRouterImageCost(model.pricing),
@@ -522,6 +529,21 @@ export type PersonalizeCatalog = (
 ) => Promise<readonly AnyModel[]>;
 
 /**
+ * Rewrite a saved OpenRouter list from pi 1.7.0 or older, where `openrouter-images` meant the chat
+ * completions image API, to `openrouter-chat-images`. `openrouter-images` now means `POST /images`,
+ * so a stale list would send chat-only image models there until the next network refresh, which
+ * print mode never runs. A list saved after the rename always holds `openrouter-chat-images` models,
+ * so a list with image models but none of those is old. Remove once `MINIMUM_PI_VERSION` passes 1.7.x.
+ */
+function migrateOpenRouterChatImageApi(models: readonly AnyModel[]): readonly AnyModel[] {
+	if (!models.some((model) => model.api === "openrouter-images")) return models;
+	if (models.some((model) => model.api === "openrouter-chat-images")) return models;
+	return models.map((model) =>
+		model.api === "openrouter-images" ? { ...model, api: "openrouter-chat-images" } : model,
+	);
+}
+
+/**
  * Refresh OpenRouter models directly through the configured Cloudflare AI Gateway
  * (`{gatewayRoot}/v1/models` + optional `/v1/models/user` personalization), with local
  * `ModelsStore` caching and static fallback. Never contacts `pi.dev`.
@@ -537,7 +559,9 @@ export function withOpenRouterLiveCatalog(provider: Provider, personalize: Perso
 		getAllModels,
 		refreshModels: async (context) => {
 			const stored = context.stored;
-			const restored = (stored?.models ?? []).filter((model) => model.provider === provider.id);
+			const restored = migrateOpenRouterChatImageApi(
+				(stored?.models ?? []).filter((model) => model.provider === provider.id),
+			);
 			if (
 				!(await context.publish({
 					update: () => {
