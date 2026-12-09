@@ -30,6 +30,7 @@ export const SETTINGS_DEFAULTS = {
 	collapseChangelog: false,
 	enableAnalytics: false,
 	enableSkillCommands: true,
+	enableSkillAutoInvocation: true,
 	terminal: {
 		showImages: true,
 		imageWidthCells: 60,

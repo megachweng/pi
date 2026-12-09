@@ -1806,7 +1806,10 @@ export class AgentSession {
 		const loaderSystemPrompt = this._resourceLoader.getSystemPrompt();
 		const loaderAppendSystemPrompt = this._resourceLoader.getAppendSystemPrompt();
 		const appendSystemPrompt = loaderAppendSystemPrompt.length > 0 ? loaderAppendSystemPrompt.join("\n\n") : "";
-		const loadedSkills = this._resourceLoader.getSkills().skills;
+		// Skills left out of the prompt stay invocable through /skill:name.
+		const loadedSkills = this.settingsManager.getEnableSkillAutoInvocation()
+			? this._resourceLoader.getSkills().skills
+			: [];
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
 
 		this._baseSystemPromptOptions = normalizeBuildSystemPromptOptions({
@@ -3417,6 +3420,12 @@ export class AgentSession {
 	 */
 	setAutoCompactionEnabled(enabled: boolean): void {
 		this.settingsManager.setCompactionEnabled(enabled);
+	}
+
+	/** Toggle whether skills are listed in the system prompt for the model to load on its own. */
+	setSkillAutoInvocationEnabled(enabled: boolean): void {
+		this.settingsManager.setEnableSkillAutoInvocation(enabled);
+		this._rebuildSystemPrompt(this.getActiveToolNames());
 	}
 
 	/** Whether auto-compaction is enabled */

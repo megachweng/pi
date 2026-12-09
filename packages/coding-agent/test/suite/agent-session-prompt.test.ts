@@ -250,6 +250,49 @@ describe("AgentSession prompt characterization", () => {
 		expect(expandedPrompt).toContain("explain this");
 	});
 
+	it("lists skills in the system prompt only while skill auto-invocation is on", async () => {
+		const resourceLoader = {
+			...createTestResourceLoader(),
+			getSkills: () => ({
+				skills: [
+					{
+						name: "auto-skill",
+						description: "Auto skill",
+						filePath: "/virtual/auto-skill/SKILL.md",
+						disableModelInvocation: false,
+						baseDir: "/virtual/auto-skill",
+						sourceInfo: createSyntheticSourceInfo("/virtual/auto-skill/SKILL.md", {
+							source: "local",
+							scope: "project",
+							origin: "top-level",
+							baseDir: "/virtual/auto-skill",
+						}),
+					},
+				],
+				diagnostics: [],
+			}),
+		};
+		const harness = await createHarness({ resourceLoader });
+		harnesses.push(harness);
+		const systemPrompts: string[] = [];
+		const capture = (context: TranscriptContext) => {
+			systemPrompts.push(getCurrentSystemPrompt(context.messages));
+			return fauxAssistantMessage("ok");
+		};
+		harness.setResponses([capture, capture, capture]);
+
+		await harness.session.prompt("first");
+		harness.session.setSkillAutoInvocationEnabled(false);
+		await harness.session.prompt("second");
+		harness.session.setSkillAutoInvocationEnabled(true);
+		await harness.session.prompt("third");
+
+		expect(systemPrompts[0]).toContain("<name>auto-skill</name>");
+		expect(systemPrompts[1]).not.toContain("<name>auto-skill</name>");
+		expect(systemPrompts[2]).toContain("<name>auto-skill</name>");
+		expect(harness.settingsManager.getEnableSkillAutoInvocation()).toBe(true);
+	});
+
 	it("expands prompt templates before sending the prompt", async () => {
 		const template: PromptTemplate = {
 			name: "review",
