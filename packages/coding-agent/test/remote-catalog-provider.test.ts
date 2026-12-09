@@ -1,4 +1,10 @@
-import { createModels, InMemoryCredentialStore, InMemoryModelsStore, isModelType } from "@earendil-works/pi-ai";
+import {
+	createModels,
+	type ImageModel,
+	InMemoryCredentialStore,
+	InMemoryModelsStore,
+	isModelType,
+} from "@earendil-works/pi-ai";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { openrouterProvider, personalizeOpenRouterCatalog } from "@earendil-works/pi-ai/providers/openrouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -321,5 +327,72 @@ describe("whitelisted live catalog refresh (models.dev, Copilot /models, Cloudfl
 		const healedStore = await store.read("github-copilot");
 		const healedCached = healedStore?.models.find((m) => m.id === baselineReasoningModel!.id);
 		expect(healedCached && isModelType(healedCached, "chat") && healedCached.reasoning).toBe(true);
+	});
+
+	it("restores OpenRouter image models saved by pi-lite 1.7.0 with the chat completions image API", async () => {
+		// pi 1.7.0 saved chat completions image models as openrouter-images, which now means POST /images.
+		const store = new InMemoryModelsStore();
+		const oldImageModel: ImageModel<"openrouter-images"> = {
+			type: "image",
+			id: "old-image",
+			name: "Old Image",
+			api: "openrouter-images",
+			provider: "openrouter",
+			baseUrl: "https://gateway.ai.cloudflare.com/v1/acc1/gw1/openrouter/v1",
+			input: ["text"],
+			output: ["image"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		await store.write("openrouter", { models: [oldImageModel], checkedAt: 1 });
+		const models = createModels({ credentials: new InMemoryCredentialStore(), modelsStore: store });
+		models.setProvider(withOpenRouterLiveCatalog(openrouterProvider(), personalizeOpenRouterCatalog));
+
+		await models.refresh({ allowNetwork: false });
+
+		const restored = models.getAllModels("openrouter").find((model) => model.id === "old-image");
+		expect(restored?.api).toBe("openrouter-chat-images");
+	});
+
+	it("routes gateway image models served only by POST /images to openrouter-images", async () => {
+		const gatewayRoot = "https://gateway.ai.cloudflare.com/v1/acc1/gw1/openrouter";
+		const imageItem = (id: string, endpoints: string[]) => ({
+			id,
+			name: id,
+			endpoints,
+			architecture: { input_modalities: ["text"], output_modalities: ["image"] },
+			pricing: { prompt: "0", completion: "0" },
+		});
+		globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const list = (data: unknown[]) =>
+				new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });
+			if (url === `${gatewayRoot}/v1/models?output_modalities=image`) {
+				return list([
+					imageItem("vendor/images-only", ["/api/v1/images"]),
+					imageItem("vendor/chat-image", ["/api/v1/chat/completions"]),
+					imageItem("vendor/both", ["/api/v1/images", "/api/v1/chat/completions"]),
+				]);
+			}
+			if (url.startsWith(`${gatewayRoot}/v1/models`) && !url.endsWith("/models/user")) return list([]);
+			if (url === `${gatewayRoot}/v1/models/user`) return new Response("Not Found", { status: 404 });
+			throw new Error(`Unexpected URL: ${url}`);
+		}) as unknown as typeof globalThis.fetch;
+
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("openrouter", async () => ({
+			type: "api_key",
+			key: "or-key",
+			env: { OPENROUTER_BASE_URL: gatewayRoot },
+		}));
+		const models = createModels({ credentials, modelsStore: new InMemoryModelsStore() });
+		models.setProvider(withOpenRouterLiveCatalog(openrouterProvider(), personalizeOpenRouterCatalog));
+
+		await models.refresh({ allowNetwork: true, force: true });
+
+		const apiOf = (id: string) => models.getAllModels("openrouter").find((model) => model.id === id);
+		expect(apiOf("vendor/images-only")?.api).toBe("openrouter-images");
+		expect(apiOf("vendor/images-only")?.baseUrl).toBe(`${gatewayRoot}/v1`);
+		expect(apiOf("vendor/chat-image")?.api).toBe("openrouter-chat-images");
+		expect(apiOf("vendor/both")?.api).toBe("openrouter-chat-images");
 	});
 });

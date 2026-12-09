@@ -56,7 +56,7 @@ export function resolveOpenRouterRootUrl(env?: ProviderEnv, overrideBaseUrl?: st
 /**
  * Resolve the per-API OpenRouter base URL from a gateway root URL:
  * - `anthropic-messages`: `{rootUrl}` (Anthropic SDK appends `/v1/messages`)
- * - all other APIs (`openai-completions`, `openrouter-images`, `typesafe-system-one`): `{rootUrl}/v1`
+ * - all other APIs (`openai-completions`, `openrouter-chat-images`, `openrouter-images`, `typesafe-system-one`): `{rootUrl}/v1`
  */
 export function resolveOpenRouterApiBaseUrl(api: string, rootUrl: string): string {
 	const normalizedRoot = normalizeOpenRouterRootUrl(rootUrl);

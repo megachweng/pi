@@ -242,7 +242,7 @@ describe("SettingsSelectorComponent", () => {
 		// Strip TUI APC cursor markers (\x1b_...\x07) alongside ANSI SGR codes
 		const stripMarkers = (text: string) => stripAnsi(text).replace(/\x1b_[^\x07]*\x07/g, "");
 		expect(stripMarkers(list.render(120).join("\n"))).toContain("/initial/fd");
-		list.handleInput("\x0b"); // Ctrl+K deletes to end of line
+		list.handleInput("\x15"); // Ctrl+U deletes to line start (prefilled inputs put the cursor after the text)
 		list.handleInput("\r");
 		expect(onFdPathChange).toHaveBeenCalledWith(undefined);
 		expect(stripMarkers(list.render(120).join("\n"))).toContain("auto");
