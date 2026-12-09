@@ -80,4 +80,16 @@ describe("tools-manager (manual fd/rg configuration, no auto-download)", () => {
 		expect(statuses[0]?.message).toContain("PI_RG_PATH");
 		expect(statuses[0]?.message).toContain("tools.rgPath");
 	});
+
+	it("does not fall back to stale settings.json when setConfiguredToolPaths clears a path", async () => {
+		const staleFd = join(tempDir, "stale-fd");
+		writeFileSync(staleFd, "");
+		writeFileSync(join(tempDir, "settings.json"), JSON.stringify({ tools: { fdPath: staleFd } }));
+		process.env.PATH = "";
+
+		setConfiguredToolPaths({});
+
+		expect(getToolPath("fd")).toBeNull();
+		expect(await ensureTool("fd")).toBeUndefined();
+	});
 });

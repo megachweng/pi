@@ -807,4 +807,31 @@ describe("SettingsManager", () => {
 			expect(manager.getShellPath()).toBe(homedir());
 		});
 	});
+
+	describe("tools.fdPath / tools.rgPath", () => {
+		it("should set and clear fdPath and rgPath and persist to settings.json", async () => {
+			const manager = SettingsManager.create(projectDir, agentDir);
+			manager.setFdPath("/opt/bin/fd");
+			manager.setRgPath("/opt/bin/rg");
+			expect(manager.getTools()).toEqual({ fdPath: "/opt/bin/fd", rgPath: "/opt/bin/rg" });
+			await manager.flush();
+
+			const saved1 = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
+			expect(saved1.tools).toEqual({ fdPath: "/opt/bin/fd", rgPath: "/opt/bin/rg" });
+
+			manager.setFdPath(undefined);
+			expect(manager.getTools()).toEqual({ rgPath: "/opt/bin/rg" });
+			await manager.flush();
+
+			const saved2 = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
+			expect(saved2.tools).toEqual({ rgPath: "/opt/bin/rg" });
+
+			manager.setRgPath("   ");
+			expect(manager.getTools()).toBeUndefined();
+			await manager.flush();
+
+			const saved3 = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
+			expect(saved3.tools).toBeUndefined();
+		});
+	});
 });

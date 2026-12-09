@@ -827,6 +827,38 @@ export class SettingsManager {
 		return this.settings.tools;
 	}
 
+	setFdPath(path: string | undefined): void {
+		this.setToolPath("fdPath", path);
+	}
+
+	setRgPath(path: string | undefined): void {
+		this.setToolPath("rgPath", path);
+	}
+
+	private setToolPath(key: "fdPath" | "rgPath", path: string | undefined): void {
+		const normalized = path?.trim();
+		if (normalized) {
+			if (!this.globalSettings.tools) {
+				this.globalSettings.tools = {};
+			}
+			this.globalSettings.tools[key] = normalized;
+			this.markModified("tools", key);
+			this.save();
+			return;
+		}
+		if (!this.globalSettings.tools || !(key in this.globalSettings.tools)) {
+			return;
+		}
+		delete this.globalSettings.tools[key];
+		if (Object.keys(this.globalSettings.tools).length === 0) {
+			delete this.globalSettings.tools;
+			this.markModified("tools");
+		} else {
+			this.markModified("tools", key);
+		}
+		this.save();
+	}
+
 	getTransport(): TransportSetting {
 		return this.settings.transport ?? SETTINGS_DEFAULTS.transport;
 	}

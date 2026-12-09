@@ -35,14 +35,16 @@ const TOOLS: Record<"fd" | "rg", ToolConfig> = {
 
 let configuredPaths: ConfiguredToolPaths | undefined;
 
-/** Provide tool paths loaded from SettingsManager. */
+/** Provide tool paths loaded from SettingsManager. Pass `undefined` to fall back to reading settings.json from disk. */
 export function setConfiguredToolPaths(paths: ConfiguredToolPaths | undefined): void {
-	configuredPaths = paths;
+	configuredPaths = paths ? { ...paths } : undefined;
 }
 
 function readConfiguredToolPathFromSettings(settingKey: "fdPath" | "rgPath"): string | undefined {
-	const fromMemory = configuredPaths?.[settingKey]?.trim();
-	if (fromMemory) return fromMemory;
+	if (configuredPaths !== undefined) {
+		const fromMemory = configuredPaths[settingKey]?.trim();
+		return fromMemory || undefined;
+	}
 	try {
 		const settingsPath = join(getAgentDir(), "settings.json");
 		if (!existsSync(settingsPath)) return undefined;

@@ -35,7 +35,7 @@ import {
 } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyDisplayText } from "./keybinding-hints.ts";
-import { SelectSubmenu, SteppedSubmenu, type SteppedSubmenuStep } from "./settings-submenu.ts";
+import { SelectSubmenu, SteppedSubmenu, type SteppedSubmenuStep, TextInputSubmenu } from "./settings-submenu.ts";
 
 const MODEL_PICKER_LAYOUT = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 46 };
 
@@ -101,6 +101,8 @@ export interface SettingsConfig {
 	fullscreenWheelScrollLines: WheelScrollLines;
 	warnings: WarningSettings;
 	notices: NoticeSettings;
+	fdPath?: string;
+	rgPath?: string;
 }
 
 export interface SettingsCallbacks {
@@ -140,6 +142,8 @@ export interface SettingsCallbacks {
 	onFullscreenWheelScrollLinesChange: (lines: WheelScrollLines) => void;
 	onWarningsChange: (warnings: WarningSettings) => void;
 	onNoticeChange: (key: keyof NoticeSettings, shown: boolean) => void;
+	onFdPathChange: (path: string | undefined) => void;
+	onRgPathChange: (path: string | undefined) => void;
 	onCancel: () => void;
 }
 
@@ -506,6 +510,8 @@ export class SettingsSelectorComponent extends Container {
 		const cycleThinkingKey = keyDisplayText("app.thinking.cycle");
 		let currentWarnings = { ...config.warnings };
 		let currentNotices = { ...config.notices };
+		let currentFdPath = config.fdPath?.trim() || "";
+		let currentRgPath = config.rgPath?.trim() || "";
 		const currentModelThinkingLevels = { ...config.modelThinkingLevels };
 		const defaultModelByValue = new Map(
 			config.availableDefaultModels.map((model) => [modelSettingKey(model), model]),
@@ -800,6 +806,56 @@ export class SettingsSelectorComponent extends Container {
 				currentValue: config.currentTheme,
 				submenu: (currentValue, done) =>
 					new ThemeSubmenu(currentValue, config.terminalTheme, config.availableThemes, callbacks, done),
+			},
+			{
+				id: "fd-path",
+				label: "fd path",
+				description: "Explicit path to the fd executable (leave empty for auto-detect)",
+				currentValue: currentFdPath || "auto",
+				submenu: (_currentValue, done) =>
+					new TextInputSubmenu(
+						"fd path",
+						"Explicit path to the fd executable. Leave empty to use auto-detect.",
+						currentFdPath,
+						(value) => {
+							const trimmed = value.trim();
+							currentFdPath = trimmed;
+							callbacks.onFdPathChange(trimmed || undefined);
+							done(trimmed || "auto");
+						},
+						() => done(),
+						{
+							placeholder: "/path/to/fd",
+							note: process.env.PI_FD_PATH?.trim()
+								? `Note: PI_FD_PATH (${process.env.PI_FD_PATH.trim()}) is set and takes precedence.`
+								: undefined,
+						},
+					),
+			},
+			{
+				id: "rg-path",
+				label: "rg path",
+				description: "Explicit path to the ripgrep (rg) executable (leave empty for auto-detect)",
+				currentValue: currentRgPath || "auto",
+				submenu: (_currentValue, done) =>
+					new TextInputSubmenu(
+						"ripgrep (rg) path",
+						"Explicit path to the ripgrep (rg) executable. Leave empty to use auto-detect.",
+						currentRgPath,
+						(value) => {
+							const trimmed = value.trim();
+							currentRgPath = trimmed;
+							callbacks.onRgPathChange(trimmed || undefined);
+							done(trimmed || "auto");
+						},
+						() => done(),
+						{
+							placeholder: "/path/to/rg",
+							note: process.env.PI_RG_PATH?.trim()
+								? `Note: PI_RG_PATH (${process.env.PI_RG_PATH.trim()}) is set and takes precedence.`
+								: undefined,
+						},
+					),
 			},
 		];
 

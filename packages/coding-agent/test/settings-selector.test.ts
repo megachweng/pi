@@ -210,4 +210,56 @@ describe("SettingsSelectorComponent", () => {
 
 		expect(onSelect).toHaveBeenCalledWith("theme-10");
 	});
+
+	it("configures and clears fd and rg paths via text input submenus", () => {
+		const onFdPathChange = vi.fn();
+		const onRgPathChange = vi.fn();
+		const config = {
+			defaultModel: "not set",
+			availableDefaultModels: [],
+			modelThinkingLevels: {},
+			currentTheme: "dark",
+			availableThemes: [],
+			tuiMode: "regular",
+			fullscreenExitOutput: "transcript",
+			fullscreenScrollbar: "auto",
+			fullscreenCopyOnSelect: false,
+			fullscreenWheelScrollLines: "auto",
+			warnings: {},
+			notices: {},
+			fdPath: "/initial/fd",
+		} as unknown as SettingsConfig;
+		const callbacks = {
+			onFdPathChange,
+			onRgPathChange,
+			onCancel: () => {},
+		} as unknown as SettingsCallbacks;
+		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+
+		// Open fd-path submenu, clear existing value, and save empty to reset to auto
+		list.selectItem("fd-path");
+		list.handleInput("\r");
+		// Strip TUI APC cursor markers (\x1b_...\x07) alongside ANSI SGR codes
+		const stripMarkers = (text: string) => stripAnsi(text).replace(/\x1b_[^\x07]*\x07/g, "");
+		expect(stripMarkers(list.render(120).join("\n"))).toContain("/initial/fd");
+		list.handleInput("\x0b"); // Ctrl+K deletes to end of line
+		list.handleInput("\r");
+		expect(onFdPathChange).toHaveBeenCalledWith(undefined);
+		expect(stripMarkers(list.render(120).join("\n"))).toContain("auto");
+
+		// Open rg-path submenu, type a path, and save
+		list.selectItem("rg-path");
+		list.handleInput("\r");
+		for (const ch of "/usr/local/bin/rg") list.handleInput(ch);
+		list.handleInput("\r");
+		expect(onRgPathChange).toHaveBeenCalledWith("/usr/local/bin/rg");
+		expect(stripMarkers(list.render(120).join("\n"))).toContain("/usr/local/bin/rg");
+
+		// Open rg-path submenu and cancel with Escape (no change)
+		list.selectItem("rg-path");
+		list.handleInput("\r");
+		list.handleInput("x");
+		list.handleInput("\x1b");
+		expect(onRgPathChange).toHaveBeenCalledTimes(1);
+	});
 });

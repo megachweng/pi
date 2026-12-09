@@ -136,7 +136,7 @@ import { getCwdRelativePath, pathsEqual, resolvePath, shortenHomePath } from "..
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
 import { stripBom } from "../../utils/text.ts";
-import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
+import { ensureTool, getToolPath, setConfiguredToolPaths, type ToolStatus } from "../../utils/tools-manager.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { AssistantMessageComponent } from "./components/assistant-message.ts";
@@ -5150,6 +5150,8 @@ export class InteractiveMode {
 					fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
 					warnings: this.settingsManager.getWarnings(),
 					notices: this.settingsManager.getNotices(),
+					fdPath: this.settingsManager.getTools()?.fdPath,
+					rgPath: this.settingsManager.getTools()?.rgPath,
 				},
 				{
 					onAutoCompactChange: (enabled) => {
@@ -5327,6 +5329,28 @@ export class InteractiveMode {
 						this.settingsManager.setNotice(key, shown);
 						// Cache miss, cache warming and compaction notices are derived when the transcript renders.
 						this.rebuildChatFromMessages();
+					},
+					onFdPathChange: (fdPath) => {
+						this.settingsManager.setFdPath(fdPath);
+						setConfiguredToolPaths(this.settingsManager.getTools() ?? {});
+						this.fdPath = getToolPath("fd") ?? undefined;
+						this.setupAutocompleteProvider();
+						void ensureTool("fd", (status) => this.showManagedToolStatus(status)).then((resolved) => {
+							this.fdPath = resolved;
+							this.setupAutocompleteProvider();
+							if (resolved) {
+								this.showStatus(`fd path: ${fdPath ? resolved : `auto (${resolved})`}`);
+							}
+						});
+					},
+					onRgPathChange: (rgPath) => {
+						this.settingsManager.setRgPath(rgPath);
+						setConfiguredToolPaths(this.settingsManager.getTools() ?? {});
+						void ensureTool("rg", (status) => this.showManagedToolStatus(status)).then((resolved) => {
+							if (resolved) {
+								this.showStatus(`rg path: ${rgPath ? resolved : `auto (${resolved})`}`);
+							}
+						});
 					},
 					onCancel: () => {
 						done();

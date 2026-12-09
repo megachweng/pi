@@ -261,3 +261,59 @@ export class SteppedSubmenu extends Container {
 		this.activeComponent.invalidate?.();
 	}
 }
+
+export interface TextInputSubmenuOptions {
+	placeholder?: string;
+	note?: string;
+}
+
+/**
+ * Single-step submenu with a text input for free-form string settings.
+ */
+export class TextInputSubmenu extends Container {
+	private readonly input: Input;
+
+	constructor(
+		title: string,
+		description: string,
+		initialValue: string,
+		onSubmit: (value: string) => void,
+		onCancel: () => void,
+		options?: TextInputSubmenuOptions,
+	) {
+		super();
+
+		this.addChild(new Text(theme.bold(theme.fg("accent", title)), 0, 0));
+
+		if (description) {
+			this.addChild(new Spacer(1));
+			this.addChild(new Text(theme.fg("muted", description), 0, 0));
+		}
+
+		if (options?.note) {
+			this.addChild(new Text(theme.fg("warning", options.note), 0, 0));
+		}
+
+		this.addChild(new Spacer(1));
+
+		this.input = new Input({
+			placeholder: options?.placeholder,
+			placeholderStyle: (text) => theme.fg("dim", text),
+		});
+		this.input.focused = true;
+		if (initialValue) {
+			this.input.setValue(initialValue);
+		}
+		this.input.onSubmit = (value) => onSubmit(value);
+		this.input.onEscape = onCancel;
+		this.addChild(this.input);
+
+		this.addChild(new Spacer(1));
+		const hint = `  ${keyText("tui.select.confirm")} to save \u00b7 ${keyText("tui.select.cancel")} to cancel`;
+		this.addChild(new Text(theme.fg("dim", hint), 0, 0));
+	}
+
+	handleInput(data: string): void {
+		this.input.handleInput(data);
+	}
+}
