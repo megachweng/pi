@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rm
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { commonBuildOptions, validateExternalImports } from "./coding-agent-bundle-options.mjs";
+import { buildLazyRuntimeFiles, commonBuildOptions, validateExternalImports } from "./coding-agent-bundle-options.mjs";
 import { execNpmSync } from "./npm-command.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -119,7 +119,9 @@ async function buildPortableSdk() {
 		splitting: true,
 		plugins: [...commonBuildOptions().plugins, sdkEntryPlugin],
 	});
-	validateExternalImports([result.metafile]);
+	// The SDK chunks hold the same computed-URL loaders as the CLI bundle. Without these files a
+	// subagent child fails GitHub Copilot sign-in with "Cannot find module .../chunks/github-copilot".
+	validateExternalImports([result.metafile, ...(await buildLazyRuntimeFiles(result.metafile))]);
 
 	const version = (pkgDir) => JSON.parse(readFileSync(join(repoRoot, "packages", pkgDir, "package.json"), "utf8")).version;
 	const typeboxVersion = JSON.parse(readFileSync(join(repoRoot, "node_modules", "typebox", "package.json"), "utf8")).version;
