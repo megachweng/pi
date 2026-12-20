@@ -311,14 +311,13 @@ describe("ModelRuntime image generation", () => {
 		expect(imageAuth?.auth.headers).toEqual({ "X-Title": "pi" });
 	});
 
-	it("does not add image generation or classification to composed chat-only providers", async () => {
+	it("does not add image generation to a composed provider without image models", async () => {
 		const runtime = await createRuntime({
-			providers: { anthropic: { headers: { "X-Title": "pi" } } },
+			providers: { "github-copilot": { headers: { "X-Title": "pi" } } },
 		});
-		const provider = runtime.getProvider("anthropic")!;
+		const provider = runtime.getProvider("github-copilot")!;
 		expect(provider.generateImages).toBeUndefined();
-		expect(provider.classify).toBeUndefined();
+		expect(provider.classify).toBeDefined();
 		expect(runtime.getProvider("openrouter")?.generateImages).toBeDefined();
-		expect(runtime.getProvider("typesafe")?.classify).toBeDefined();
 	});
 });

@@ -162,7 +162,7 @@ describe("post-login model discovery", () => {
 			maybeWarnAboutAnthropicSubscriptionAuth: vi.fn(),
 			ui: { requestRender: vi.fn() },
 		};
-		await complete.call(context, "radius", "Radius", "oauth", unknownModel);
+		await complete.call(context, "github-copilot", "GitHub Copilot", "oauth", unknownModel);
 		expect(context.showStatus).toHaveBeenCalledWith(expect.stringContaining("Credentials saved"));
 		expect(context.showError).not.toHaveBeenCalled();
 		expect(setModel).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ describe("post-login model discovery", () => {
 			setModel,
 			currentModel,
 			async discover(ids: string[]) {
-				availableModels.mockReturnValue(ids.map((id) => ({ ...model, provider: "radius", id })));
+				availableModels.mockReturnValue(ids.map((id) => ({ ...model, provider: "github-copilot", id })));
 				finishRefresh();
 				await vi.advanceTimersByTimeAsync(0);
 			},
@@ -186,9 +186,12 @@ describe("post-login model discovery", () => {
 		expect(defaultModelPerProvider["github-copilot"]).toBe("gpt-6.1-sol");
 		const login = await startLogin();
 		await login.discover(models);
-		expect(login.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "radius", id: selected }), {
-			persist: true,
-		});
+		expect(login.setModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: "github-copilot", id: selected }),
+			{
+				persist: true,
+			},
+		);
 		expect(login.showError).not.toHaveBeenCalled();
 	});
 
@@ -202,7 +205,7 @@ describe("post-login model discovery", () => {
 	it("preserves a model selected during refresh", async () => {
 		const login = await startLogin();
 		login.currentModel.mockReturnValue(harness!.getModel());
-		await login.discover(["fast", "balanced"]);
+		await login.discover(["fast", "gpt-6.1-sol"]);
 		expect(login.setModel).not.toHaveBeenCalled();
 		expect(login.showError).not.toHaveBeenCalled();
 	});

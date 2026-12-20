@@ -7,13 +7,13 @@ describe("compareProviders", () => {
 			{ id: "zai", name: "Z.AI" },
 			{ id: "openrouter", name: "OpenRouter" },
 			{ id: "anthropic", name: "Anthropic" },
-			{ id: "radius", name: "Radius" },
+			{ id: "github-copilot", name: "GitHub Copilot" },
 			{ id: "google", name: "Google" },
 		];
 
-		expect(PREFERRED_PROVIDER_IDS).toEqual(["radius", "openrouter"]);
+		expect(PREFERRED_PROVIDER_IDS).toEqual(["github-copilot", "openrouter"]);
 		expect(providers.sort(compareProviders).map((provider) => provider.id)).toEqual([
-			"radius",
+			"github-copilot",
 			"openrouter",
 			"anthropic",
 			"google",
@@ -24,7 +24,7 @@ describe("compareProviders", () => {
 
 describe("isPreferredProvider", () => {
 	it("recognizes only the preferred partners", () => {
-		expect(isPreferredProvider("radius")).toBe(true);
+		expect(isPreferredProvider("github-copilot")).toBe(true);
 		expect(isPreferredProvider("openrouter")).toBe(true);
 		expect(isPreferredProvider("anthropic")).toBe(false);
 	});

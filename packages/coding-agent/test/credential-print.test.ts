@@ -18,8 +18,10 @@ async function createRuntime(credentials: AuthStorage): Promise<ModelRuntime> {
 
 describe("credential print commands", () => {
 	test("prints a resolved API key", async () => {
-		const runtime = await createRuntime(AuthStorage.inMemory({ openai: { type: "api_key", key: "test-api-key" } }));
-		const args = parseArgs(["--provider", "openai"]);
+		const runtime = await createRuntime(
+			AuthStorage.inMemory({ openrouter: { type: "api_key", key: "test-api-key" } }),
+		);
+		const args = parseArgs(["--provider", "openrouter"]);
 
 		await expect(resolveCredentialForPrint(args, runtime, "api_key")).resolves.toBe("test-api-key");
 	});
@@ -27,24 +29,24 @@ describe("credential print commands", () => {
 	test("resolves --model without --provider only among catalog models of configured providers", async () => {
 		const runtime = await createRuntime(
 			AuthStorage.inMemory({
-				openai: { type: "api_key", key: "openai-test-key" },
-				anthropic: { type: "api_key", key: "anthropic-test-key" },
+				"github-copilot": { type: "api_key", key: "copilot-test-key" },
+				openrouter: { type: "api_key", key: "openrouter-test-key" },
 			}),
 		);
 
-		// anthropic has no gpt-5.5; an uncatalogued id on a configured provider must not count as a match.
-		await expect(resolveCredentialForPrint(parseArgs(["--model", "gpt-5.5"]), runtime, "api_key")).resolves.toBe(
-			"openai-test-key",
-		);
+		// Copilot has no typesafe/jev-router; an uncatalogued id on a configured provider must not count as a match.
+		await expect(
+			resolveCredentialForPrint(parseArgs(["--model", "typesafe/jev-router"]), runtime, "api_key"),
+		).resolves.toBe("openrouter-test-key");
 	});
 
 	test("resolves --model without --provider for a key from an environment variable", async () => {
 		// #12667: only auth.json credentials were considered, so env and models.json keys gave "Model not found".
-		vi.stubEnv("OPENAI_API_KEY", "env-test-key");
+		vi.stubEnv("OPENROUTER_API_KEY", "env-test-key");
 		try {
 			const runtime = await createRuntime(AuthStorage.inMemory({}));
 			await expect(
-				resolveCredentialForPrint(parseArgs(["--model", "openai/gpt-5.5"]), runtime, "api_key"),
+				resolveCredentialForPrint(parseArgs(["--model", "openrouter/typesafe/jev-router"]), runtime, "api_key"),
 			).resolves.toBe("env-test-key");
 		} finally {
 			vi.unstubAllEnvs();
@@ -54,7 +56,7 @@ describe("credential print commands", () => {
 	test("prints bearer tokens resolved from an Authorization header", async () => {
 		const runtime = await createRuntime(
 			AuthStorage.inMemory({
-				"kimi-coding": {
+				"header-auth": {
 					type: "oauth",
 					access: "header-test-token",
 					refresh: "test-refresh-token",
@@ -62,14 +64,32 @@ describe("credential print commands", () => {
 				},
 			}),
 		);
-		const args = parseArgs(["--provider", "kimi-coding"]);
+		const unused = () => {
+			throw new Error("unused");
+		};
+		runtime.registerNativeProvider({
+			id: "header-auth",
+			name: "Header Auth",
+			auth: {
+				oauth: {
+					name: "Header Auth account",
+					login: unused,
+					refresh: async (credential) => credential,
+					toAuth: async (credential) => ({ headers: { Authorization: `Bearer ${credential.access}` } }),
+				},
+			},
+			getModels: () => [],
+			stream: unused,
+			streamSimple: unused,
+		});
+		const args = parseArgs(["--provider", "header-auth"]);
 
 		await expect(resolveCredentialForPrint(args, runtime, "bearer_token")).resolves.toBe("header-test-token");
 	});
 
 	test("refreshes an expired OAuth token before printing it", async () => {
 		const storage = AuthStorage.inMemory({
-			"openai-codex": {
+			"github-copilot": {
 				type: "oauth",
 				access: "old-test-token",
 				refresh: "test-refresh-token",
@@ -83,14 +103,14 @@ describe("credential print commands", () => {
 			refresh: "test-refresh-token",
 			expires: Date.now() + 60 * 60 * 1000,
 		}));
-		const oauth = runtime.getProvider("openai-codex")?.auth.oauth;
-		if (!oauth) throw new Error("OpenAI Codex OAuth provider is not registered");
+		const oauth = runtime.getProvider("github-copilot")?.auth.oauth;
+		if (!oauth) throw new Error("GitHub Copilot OAuth provider is not registered");
 		oauth.refresh = refresh;
-		const args = parseArgs(["--provider", "openai-codex"]);
+		const args = parseArgs(["--provider", "github-copilot"]);
 
 		await expect(resolveCredentialForPrint(args, runtime, "bearer_token")).resolves.toBe("fresh-test-token");
 		expect(refresh).toHaveBeenCalledOnce();
-		expect(await storage.read("openai-codex")).toMatchObject({ access: "fresh-test-token" });
+		expect(await storage.read("github-copilot")).toMatchObject({ access: "fresh-test-token" });
 	});
 
 	test("reports unknown auth options like package commands", async () => {
@@ -98,7 +118,7 @@ describe("credential print commands", () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
 			process.exitCode = undefined;
-			await main(["auth", "check", "--provider", "openai-codex", "--credentails"]);
+			await main(["auth", "check", "--provider", "github-copilot", "--credentails"]);
 			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
 			expect(stderr).toContain('Unknown option --credentails for "auth check".');
 			expect(stderr).toContain(
@@ -114,7 +134,7 @@ describe("credential print commands", () => {
 	test("parses credential commands and rejects invalid arguments or credential types", async () => {
 		const runtime = await createRuntime(
 			AuthStorage.inMemory({
-				"openai-codex": {
+				"github-copilot": {
 					type: "oauth",
 					access: "test-token-not-to-be-printed",
 					refresh: "test-refresh-token",
@@ -123,9 +143,9 @@ describe("credential print commands", () => {
 			}),
 		);
 
-		expect(parseAuthCommand(["auth", "print-api-key", "--provider", "openai"])).toEqual({
+		expect(parseAuthCommand(["auth", "print-api-key", "--provider", "openrouter"])).toEqual({
 			kind: "api_key",
-			args: ["--provider", "openai"],
+			args: ["--provider", "openrouter"],
 			json: false,
 			credentials: false,
 			noRefresh: false,
@@ -151,7 +171,7 @@ describe("credential print commands", () => {
 			"requires --provider <provider> or --model <model>",
 		);
 		await expect(
-			resolveCredentialForPrint(parseArgs(["--provider", "openai-codex"]), runtime, "api_key"),
+			resolveCredentialForPrint(parseArgs(["--provider", "github-copilot"]), runtime, "api_key"),
 		).rejects.toThrow("configured with OAuth");
 	});
 });

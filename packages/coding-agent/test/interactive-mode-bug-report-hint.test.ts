@@ -3,7 +3,6 @@ import { describe, expect, test, vi } from "vitest";
 import { formatCrashExtensionHint, InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 
 type BugReportHintContext = {
-	suggestBugReport(): void;
 	maybeShowInstallChangeWarning(): boolean;
 };
 
@@ -16,7 +15,7 @@ function errorMessage(errorMessage: string): AssistantMessage {
 	return fauxAssistantMessage("", { stopReason: "error", errorMessage });
 }
 
-describe("InteractiveMode bug report hints", () => {
+describe("InteractiveMode hints after an error", () => {
 	test("identifies extensions with frames in a crash stack", () => {
 		expect(formatCrashExtensionHint(["npm:pi-observational-memory"])).toBe(
 			"A stack frame came from loaded extension `npm:pi-observational-memory`, which may be involved. Try disabling it with `pi config`, or run `pi -ne` to confirm.",
@@ -24,8 +23,8 @@ describe("InteractiveMode bug report hints", () => {
 		expect(formatCrashExtensionHint(undefined)).toBeUndefined();
 	});
 
-	test("does not suggest reports for retryable provider failures", () => {
-		const context = { suggestBugReport: vi.fn(), maybeShowInstallChangeWarning: vi.fn(() => false) };
+	test("does not check the install after retryable provider failures", () => {
+		const context = { maybeShowInstallChangeWarning: vi.fn(() => false) };
 		const failures = [
 			"500 Internal Server Error",
 			"502 Bad Gateway",
@@ -39,33 +38,24 @@ describe("InteractiveMode bug report hints", () => {
 
 		for (const failure of failures) maybeSuggestBugReport.call(context, errorMessage(failure));
 
-		expect(context.suggestBugReport).not.toHaveBeenCalled();
+		expect(context.maybeShowInstallChangeWarning).not.toHaveBeenCalled();
 	});
 
-	test("does not suggest reports for cancellations", () => {
-		const context = { suggestBugReport: vi.fn(), maybeShowInstallChangeWarning: vi.fn(() => false) };
+	test("does not check the install after cancellations", () => {
+		const context = { maybeShowInstallChangeWarning: vi.fn(() => false) };
 
 		maybeSuggestBugReport.call(context, errorMessage("This operation was aborted"));
 		maybeSuggestBugReport.call(context, errorMessage("Request cancelled"));
 		maybeSuggestBugReport.call(context, fauxAssistantMessage("", { stopReason: "aborted" }));
 
-		expect(context.suggestBugReport).not.toHaveBeenCalled();
+		expect(context.maybeShowInstallChangeWarning).not.toHaveBeenCalled();
 	});
 
-	test("suggests reports for unexpected errors", () => {
-		const context = { suggestBugReport: vi.fn(), maybeShowInstallChangeWarning: vi.fn(() => false) };
-
-		maybeSuggestBugReport.call(context, errorMessage("Unexpected internal state"));
-
-		expect(context.suggestBugReport).toHaveBeenCalledOnce();
-	});
-
-	test("shows the install change warning instead of a bug report hint", () => {
-		const context = { suggestBugReport: vi.fn(), maybeShowInstallChangeWarning: vi.fn(() => true) };
+	test("checks for a changed install after unexpected errors", () => {
+		const context = { maybeShowInstallChangeWarning: vi.fn(() => true) };
 
 		maybeSuggestBugReport.call(context, errorMessage("Cannot find module './worker.js'"));
 
 		expect(context.maybeShowInstallChangeWarning).toHaveBeenCalledOnce();
-		expect(context.suggestBugReport).not.toHaveBeenCalled();
 	});
 });

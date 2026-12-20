@@ -35,7 +35,7 @@ const adaptiveModel: Model<Api> = {
 	promptCache: { short: 300, long: 3600 },
 };
 const budgetModel: Model<Api> = {
-	...getBuiltinModel("github-copilot", "claude-sonnet-4.6"),
+	...getBuiltinModel("github-copilot", "claude-haiku-4.5"),
 	promptCache: { short: 300, long: 3600 },
 };
 const openaiModel: Model<Api> = {

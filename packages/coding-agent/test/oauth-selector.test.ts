@@ -209,7 +209,11 @@ describe("OAuthSelectorComponent", () => {
 				auth: { oauth: { name: "OpenRouter", login: async () => ({}) }, ...apiKey },
 			},
 			{ id: "zai", name: "Z.AI", auth: apiKey },
-			{ id: "radius", name: "Radius", auth: { oauth: { name: "Radius", login: async () => ({}) } } },
+			{
+				id: "github-copilot",
+				name: "GitHub Copilot",
+				auth: { oauth: { name: "GitHub Copilot", login: async () => ({}) } },
+			},
 			{ id: "google", name: "Google", auth: apiKey },
 		];
 		const fakeThis = {
@@ -223,7 +227,7 @@ describe("OAuthSelectorComponent", () => {
 		};
 
 		expect(getLoginProviderOptions.call(fakeThis).map(({ id, authType }) => `${id}:${authType}`)).toEqual([
-			"radius:oauth",
+			"github-copilot:oauth",
 			"openrouter:oauth",
 			"openrouter:api_key",
 			"anthropic:api_key",
@@ -235,8 +239,8 @@ describe("OAuthSelectorComponent", () => {
 	it("shows the brand style of a preferred partner only on its selected row", () => {
 		const tui = { requestRender: () => {} } as unknown as TUI;
 		const providers = [
-			{ id: "radius", name: "Radius", authType: "oauth" as const },
 			{ id: "openrouter", name: "OpenRouter", authType: "api_key" as const },
+			{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" as const },
 		];
 		const selector = new OAuthSelectorComponent(
 			"login",
@@ -248,15 +252,15 @@ describe("OAuthSelectorComponent", () => {
 		);
 		try {
 			const output = selector.render(120).join("\n");
-			expect(output).not.toContain(theme.fg("accent", "Radius"));
-			expect(output).toContain(theme.fg("text", "OpenRouter"));
-			expect(stripAnsi(output)).toContain("→ Radius");
+			expect(output).not.toContain(theme.fg("accent", "OpenRouter"));
+			expect(output).toContain(theme.fg("text", "GitHub Copilot"));
+			expect(stripAnsi(output)).toContain("→ OpenRouter");
 
 			selector.handleInput("\x1b[B");
 			const moved = selector.render(120).join("\n");
-			expect(moved).toContain(theme.fg("text", "Radius"));
-			expect(moved).not.toContain(theme.fg("accent", "OpenRouter"));
-			expect(stripAnsi(moved)).toContain("→ OpenRouter");
+			expect(moved).toContain(theme.fg("text", "OpenRouter"));
+			expect(moved).toContain(theme.fg("accent", "GitHub Copilot"));
+			expect(stripAnsi(moved)).toContain("→ GitHub Copilot");
 		} finally {
 			selector.dispose();
 		}
@@ -277,7 +281,7 @@ describe("OAuthSelectorComponent", () => {
 		const selector = new OAuthSelectorComponent(
 			"login",
 			[
-				{ id: "radius", name: "Radius", authType: "oauth" },
+				{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" },
 				{ id: "openrouter", name: "OpenRouter", authType: "api_key" },
 				{ id: "anthropic", name: "Anthropic", authType: "api_key" },
 			],
@@ -286,7 +290,7 @@ describe("OAuthSelectorComponent", () => {
 		);
 
 		const output = stripAnsi(selector.render(120).join("\n"));
-		expect(output).toContain("→ Radius ✦ [subscription]");
+		expect(output).toContain("→ GitHub Copilot ✦ [subscription]");
 		expect(output).toContain("  OpenRouter ✦ [API key]");
 		expect(output).toContain("  Anthropic [API key]");
 	});

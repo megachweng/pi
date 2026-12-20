@@ -615,7 +615,7 @@ describe("Agent", () => {
 		const agent = new Agent({ streamFn: unusedStreamFunction });
 
 		// Test setModel
-		const newModel = getModel("github-copilot", "gemini-3.8-flash");
+		const newModel = getModel("github-copilot", "gpt-5.3-codex");
 		agent.state.model = newModel;
 		expect(agent.state.model).toBe(newModel);
 
