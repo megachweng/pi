@@ -94,42 +94,42 @@ describe("ModelRegistry", () => {
 	describe("baseUrl override (no custom models)", () => {
 		test("overriding baseUrl keeps all built-in models", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				"github-copilot": overrideConfig("https://my-proxy.example.com/v1"),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
 			// Should have multiple built-in models, not just one
-			expect(anthropicModels.length).toBeGreaterThan(1);
-			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
+			expect(copilotModels.length).toBeGreaterThan(1);
+			expect(copilotModels.some((m) => m.id.includes("claude"))).toBe(true);
 		});
 
 		test("overriding baseUrl changes URL on all built-in models", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				"github-copilot": overrideConfig("https://my-proxy.example.com/v1"),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
 			// All models should have the new baseUrl
-			for (const model of anthropicModels) {
+			for (const model of copilotModels) {
 				expect(model.baseUrl).toBe("https://my-proxy.example.com/v1");
 			}
 		});
 
 		test("overriding headers resolves at request time", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1", {
+				"github-copilot": overrideConfig("https://my-proxy.example.com/v1", {
 					"X-Custom-Header": "custom-value",
 				}),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
-			for (const model of anthropicModels) {
+			for (const model of copilotModels) {
 				const auth = await registry.getApiKeyAndHeaders(model);
 				expect(auth.ok).toBe(true);
 				if (auth.ok) {
@@ -140,7 +140,7 @@ describe("ModelRegistry", () => {
 
 		test("headers-only override resolves at request time", async () => {
 			writeRawModelsJson({
-				anthropic: {
+				"github-copilot": {
 					headers: {
 						"X-Custom-Header": "custom-value",
 					},
@@ -149,9 +149,9 @@ describe("ModelRegistry", () => {
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 			expect(registry.getError()).toBeUndefined();
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
-			for (const model of anthropicModels) {
+			for (const model of copilotModels) {
 				const auth = await registry.getApiKeyAndHeaders(model);
 				expect(auth.ok).toBe(true);
 				if (auth.ok) {
@@ -176,57 +176,59 @@ describe("ModelRegistry", () => {
 
 		test("baseUrl-only override does not affect other providers", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				"github-copilot": overrideConfig("https://my-proxy.example.com/v1"),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const googleModels = getModelsForProvider(registry, "google");
+			const openrouterModels = getModelsForProvider(registry, "openrouter");
 
-			// Google models should still have their original baseUrl
-			expect(googleModels.length).toBeGreaterThan(0);
-			expect(googleModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
+			// OpenRouter models should still have their original baseUrl
+			expect(openrouterModels.length).toBeGreaterThan(0);
+			expect(openrouterModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
 		});
 
 		test("can mix baseUrl override and models merge", async () => {
 			writeRawModelsJson({
-				// baseUrl-only for anthropic
-				anthropic: overrideConfig("https://anthropic-proxy.example.com/v1"),
-				// Add custom model for google (merged with built-ins)
-				google: providerConfig(
-					"https://google-proxy.example.com/v1",
-					[{ id: "gemini-custom" }],
-					"google-generative-ai",
+				// baseUrl-only for github-copilot
+				"github-copilot": overrideConfig("https://copilot-proxy.example.com/v1"),
+				// Add custom model for openrouter (merged with built-ins)
+				openrouter: providerConfig(
+					"https://openrouter-proxy.example.com/v1",
+					[{ id: "custom-model" }],
+					"openai-completions",
 				),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-			// Anthropic: multiple built-in models with new baseUrl
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
-			expect(anthropicModels.length).toBeGreaterThan(1);
-			expect(anthropicModels[0].baseUrl).toBe("https://anthropic-proxy.example.com/v1");
+			// GitHub Copilot: multiple built-in models with new baseUrl
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
+			expect(copilotModels.length).toBeGreaterThan(1);
+			expect(copilotModels[0].baseUrl).toBe("https://copilot-proxy.example.com/v1");
 
-			// Google: built-ins plus custom model
-			const googleModels = getModelsForProvider(registry, "google");
-			expect(googleModels.length).toBeGreaterThan(1);
-			expect(googleModels.some((m) => m.id === "gemini-custom")).toBe(true);
+			// OpenRouter: built-ins plus custom model
+			const openrouterModels = getModelsForProvider(registry, "openrouter");
+			expect(openrouterModels.length).toBeGreaterThan(1);
+			expect(openrouterModels.some((m) => m.id === "custom-model")).toBe(true);
 		});
 
 		test("refresh() picks up baseUrl override changes", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://first-proxy.example.com/v1"),
+				"github-copilot": overrideConfig("https://first-proxy.example.com/v1"),
 			});
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("https://first-proxy.example.com/v1");
+			expect(getModelsForProvider(registry, "github-copilot")[0].baseUrl).toBe("https://first-proxy.example.com/v1");
 
 			// Update and refresh
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://second-proxy.example.com/v1"),
+				"github-copilot": overrideConfig("https://second-proxy.example.com/v1"),
 			});
 			await registry.refresh();
 
-			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("https://second-proxy.example.com/v1");
+			expect(getModelsForProvider(registry, "github-copilot")[0].baseUrl).toBe(
+				"https://second-proxy.example.com/v1",
+			);
 		});
 	});
 
@@ -290,15 +292,15 @@ describe("ModelRegistry", () => {
 
 		test("custom provider with same name as built-in merges with built-in models", async () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				"github-copilot": providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
-			expect(anthropicModels.length).toBeGreaterThan(1);
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(true);
-			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
+			expect(copilotModels.length).toBeGreaterThan(1);
+			expect(copilotModels.some((m) => m.id === "claude-custom")).toBe(true);
+			expect(copilotModels.some((m) => m.id.includes("claude"))).toBe(true);
 		});
 
 		test("custom model with same id replaces built-in model by id", async () => {
@@ -320,24 +322,23 @@ describe("ModelRegistry", () => {
 
 		test("custom provider with same name as built-in does not affect other built-in providers", async () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				"github-copilot": providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-			expect(getModelsForProvider(registry, "google").length).toBeGreaterThan(0);
-			expect(getModelsForProvider(registry, "openai").length).toBeGreaterThan(0);
+			expect(getModelsForProvider(registry, "openrouter").length).toBeGreaterThan(0);
 		});
 
 		test("provider-level baseUrl applies to both built-in and custom models", async () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://merged-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				"github-copilot": providerConfig("https://merged-proxy.example.com/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
 
-			for (const model of anthropicModels) {
+			for (const model of copilotModels) {
 				expect(model.baseUrl).toBe("https://merged-proxy.example.com/v1");
 			}
 		});
@@ -672,37 +673,37 @@ describe("ModelRegistry", () => {
 
 		test("refresh() reloads merged custom models from disk", async () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://first-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				"github-copilot": providerConfig("https://first-proxy.example.com/v1", [{ id: "claude-custom" }]),
 			});
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			expect(getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom")).toBe(true);
+			expect(getModelsForProvider(registry, "github-copilot").some((m) => m.id === "claude-custom")).toBe(true);
 
 			// Update and refresh
 			writeModelsJson({
-				anthropic: providerConfig("https://second-proxy.example.com/v1", [{ id: "claude-custom-2" }]),
+				"github-copilot": providerConfig("https://second-proxy.example.com/v1", [{ id: "claude-custom-2" }]),
 			});
 			await registry.refresh();
 
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(false);
-			expect(anthropicModels.some((m) => m.id === "claude-custom-2")).toBe(true);
-			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
+			expect(copilotModels.some((m) => m.id === "claude-custom")).toBe(false);
+			expect(copilotModels.some((m) => m.id === "claude-custom-2")).toBe(true);
+			expect(copilotModels.some((m) => m.id.includes("claude"))).toBe(true);
 		});
 
 		test("removing custom models from models.json keeps built-in provider models", async () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://proxy.example.com/v1", [{ id: "claude-custom" }]),
+				"github-copilot": providerConfig("https://proxy.example.com/v1", [{ id: "claude-custom" }]),
 			});
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			expect(getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom")).toBe(true);
+			expect(getModelsForProvider(registry, "github-copilot").some((m) => m.id === "claude-custom")).toBe(true);
 
 			// Remove custom models and refresh
 			writeModelsJson({});
 			await registry.refresh();
 
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(false);
-			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
+			const copilotModels = getModelsForProvider(registry, "github-copilot");
+			expect(copilotModels.some((m) => m.id === "claude-custom")).toBe(false);
+			expect(copilotModels.some((m) => m.id.includes("claude"))).toBe(true);
 		});
 	});
 
@@ -743,9 +744,9 @@ describe("ModelRegistry", () => {
 				},
 			];
 			writeRawModelsJson({
-				anthropic: {
+				"github-copilot": {
 					modelOverrides: {
-						"claude-fable-5": {
+						"claude-fable-5.2": {
 							compat: { allowedFallbackModels },
 						},
 					},
@@ -753,7 +754,9 @@ describe("ModelRegistry", () => {
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const compat = registry.find("anthropic", "claude-fable-5")?.compat as AnthropicMessagesCompat | undefined;
+			const compat = registry.find("github-copilot", "claude-fable-5.2")?.compat as
+				| AnthropicMessagesCompat
+				| undefined;
 
 			expect(registry.getError()).toBeUndefined();
 			expect(compat?.allowedFallbackModels).toEqual(allowedFallbackModels);
@@ -761,15 +764,17 @@ describe("ModelRegistry", () => {
 
 		test("empty allowed fallback model override disables server-side fallback", async () => {
 			writeRawModelsJson({
-				anthropic: {
+				"github-copilot": {
 					modelOverrides: {
-						"claude-fable-5": { compat: { allowedFallbackModels: [] } },
+						"claude-fable-5.2": { compat: { allowedFallbackModels: [] } },
 					},
 				},
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const compat = registry.find("anthropic", "claude-fable-5")?.compat as AnthropicMessagesCompat | undefined;
+			const compat = registry.find("github-copilot", "claude-fable-5.2")?.compat as
+				| AnthropicMessagesCompat
+				| undefined;
 
 			expect(registry.getError()).toBeUndefined();
 			expect(compat?.allowedFallbackModels).toEqual([]);
@@ -836,9 +841,9 @@ describe("ModelRegistry", () => {
 						"anthropic/claude-sonnet-4.5": { promptCache: { short: 300 } },
 					},
 				},
-				anthropic: {
+				"github-copilot": {
 					modelOverrides: {
-						"claude-sonnet-4-6": { promptCache: { long: 1800 } },
+						"claude-sonnet-4.6": { promptCache: { long: 1800 } },
 					},
 				},
 			});
@@ -851,7 +856,7 @@ describe("ModelRegistry", () => {
 			expect(openrouter.find((m) => m.id === "anthropic/claude-sonnet-4.5")?.promptCache).toEqual({ short: 300 });
 			expect(openrouter.find((m) => m.id === "anthropic/claude-opus-4.1")?.promptCache).toBeUndefined();
 			// Overrides merge per tier with the built-in catalog.
-			expect(registry.find("anthropic", "claude-sonnet-4-6")?.promptCache).toEqual({ short: 300, long: 1800 });
+			expect(registry.find("github-copilot", "claude-sonnet-4.6")?.promptCache).toEqual({ short: 300, long: 1800 });
 		});
 
 		// Regression test for https://github.com/earendil-works/pi/issues/9631
@@ -948,15 +953,19 @@ describe("ModelRegistry", () => {
 				baseUrl: "https://proxy.example.com/v1",
 				compat: { promptCacheKeyMode: "enabled" },
 				modelOverrides: {
-					"gpt-4o-mini": { compat: { promptCacheKeyMode: "disabled" } },
+					"gpt-5.4-nano": { compat: { promptCacheKeyMode: "disabled" } },
 				},
 			};
-			writeRawModelsJson({ openai: provider });
+			writeRawModelsJson({ "github-copilot": provider });
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 			expect(registry.getError()).toBeUndefined();
-			expect(registry.find("openai", "gpt-4o")?.compat).toMatchObject({ promptCacheKeyMode: "enabled" });
-			expect(registry.find("openai", "gpt-4o-mini")?.compat).toMatchObject({ promptCacheKeyMode: "disabled" });
+			expect(registry.find("github-copilot", "gpt-5.3-codex")?.compat).toMatchObject({
+				promptCacheKeyMode: "enabled",
+			});
+			expect(registry.find("github-copilot", "gpt-5.4-nano")?.compat).toMatchObject({
+				promptCacheKeyMode: "disabled",
+			});
 		});
 
 		test("model override deep merges compat settings", async () => {
@@ -1163,9 +1172,8 @@ describe("ModelRegistry", () => {
 		test("getProviderDisplayName resolves registered, OAuth, built-in, and fallback names", async () => {
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-			expect(registry.getProviderDisplayName("openai")).toBe("OpenAI");
 			expect(registry.getProviderDisplayName("github-copilot")).toBe("GitHub Copilot");
-			expect(registry.getProviderDisplayName("zai")).toBe("Z.AI");
+			expect(registry.getProviderDisplayName("openrouter")).toBe("Openrouter(Cloudflare proxy)");
 			expect(registry.getProviderDisplayName("unknown-provider")).toBe("unknown-provider");
 
 			registry.registerProvider("named-provider", {
@@ -1269,23 +1277,23 @@ describe("ModelRegistry", () => {
 		});
 
 		test("stored API key env propagates to request auth and resolves headers", async () => {
-			await authStorage.modify("cloudflare-ai-gateway", async () => ({
+			await authStorage.modify("openrouter", async () => ({
 				type: "api_key",
-				key: "$CLOUDFLARE_API_KEY",
+				key: "",
 				env: {
-					CLOUDFLARE_API_KEY: "stored-cf-token",
+					CLOUDFLARE_AIG_TOKEN: "stored-cf-token",
 					CLOUDFLARE_ACCOUNT_ID: "stored-account",
 					CLOUDFLARE_GATEWAY_ID: "stored-gateway",
 				},
 			}));
 			writeRawModelsJson({
-				"cloudflare-ai-gateway": {
+				openrouter: {
 					headers: { "x-account": "$CLOUDFLARE_ACCOUNT_ID" },
 				},
 			});
 
 			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const model = registry.getAll().find((m) => m.provider === "cloudflare-ai-gateway");
+			const model = registry.getAll().find((m) => m.provider === "openrouter");
 			expect(model).toBeDefined();
 
 			const auth = await registry.getApiKeyAndHeaders(model!);
@@ -1300,6 +1308,7 @@ describe("ModelRegistry", () => {
 					"x-account": "stored-account",
 				},
 				env: {
+					CLOUDFLARE_AIG_TOKEN: "stored-cf-token",
 					CLOUDFLARE_ACCOUNT_ID: "stored-account",
 					CLOUDFLARE_GATEWAY_ID: "stored-gateway",
 				},
@@ -1475,39 +1484,39 @@ describe("ModelRegistry", () => {
 			test("baseUrl-only override keeps built-in provider models after refresh", async () => {
 				const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
+				registry.registerProvider("github-copilot", { baseUrl: "https://proxy.test/copilot" });
 				await registry.refresh();
 
-				const anthropicModels = getModelsForProvider(registry, "anthropic");
-				expect(anthropicModels.length).toBeGreaterThan(1);
-				expect(anthropicModels.every((m) => m.baseUrl === "https://proxy.test/anthropic")).toBe(true);
+				const copilotModels = getModelsForProvider(registry, "github-copilot");
+				expect(copilotModels.length).toBeGreaterThan(1);
+				expect(copilotModels.every((m) => m.baseUrl === "https://proxy.test/copilot")).toBe(true);
 			});
 
 			test("models-only override replaces built-in provider models after refresh", async () => {
 				const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-				registry.registerProvider("anthropic", {
-					...providerConfig("https://custom.test/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
-					baseUrl: "https://custom.test/anthropic",
+				registry.registerProvider("github-copilot", {
+					...providerConfig("https://custom.test/copilot", [{ id: "custom-claude" }], "anthropic-messages"),
+					baseUrl: "https://custom.test/copilot",
 				});
 				await registry.refresh();
 
-				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual(["custom-claude"]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("https://custom.test/anthropic");
+				expect(getModelsForProvider(registry, "github-copilot").map((m) => m.id)).toEqual(["custom-claude"]);
+				expect(registry.find("github-copilot", "custom-claude")?.baseUrl).toBe("https://custom.test/copilot");
 			});
 
 			test("models plus baseUrl override replaces built-in provider models after refresh", async () => {
 				const registry = await createModelRegistry(authStorage, modelsJsonPath);
 
-				registry.registerProvider("anthropic", {
-					...providerConfig("https://custom.test/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
-					baseUrl: "https://custom.test/anthropic",
+				registry.registerProvider("github-copilot", {
+					...providerConfig("https://custom.test/copilot", [{ id: "custom-claude" }], "anthropic-messages"),
+					baseUrl: "https://custom.test/copilot",
 				});
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
+				registry.registerProvider("github-copilot", { baseUrl: "https://proxy.test/copilot" });
 				await registry.refresh();
 
-				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual(["custom-claude"]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("https://proxy.test/anthropic");
+				expect(getModelsForProvider(registry, "github-copilot").map((m) => m.id)).toEqual(["custom-claude"]);
+				expect(registry.find("github-copilot", "custom-claude")?.baseUrl).toBe("https://proxy.test/copilot");
 			});
 
 			test("models-only custom provider registration survives refresh", async () => {

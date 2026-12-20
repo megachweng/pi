@@ -67,18 +67,18 @@ describe("ModelRuntime classifiers", () => {
 
 	it("lists Jev separately and classifies with runtime-resolved auth", async () => {
 		const runtime = await createRuntime();
-		const jev = runtime.getModelOfType("classifier", "typesafe", "jev-latest")!;
+		const jev = runtime.getModelOfType("classifier", "openrouter", "typesafe/jev-1.14")!;
 		expect(jev.type).toBe("classifier");
-		expect(runtime.getModel("typesafe", "jev-latest")).toBeUndefined();
+		expect(runtime.getModel("openrouter", "typesafe/jev-1.14")).toBeUndefined();
 
 		const unconfigured = await runtime.classify(jev, context);
 		expect(unconfigured.stopReason).toBe("error");
 		expect(unconfigured.errorMessage).toContain("not configured");
 
-		await runtime.setRuntimeApiKey("typesafe", "sk-typesafe");
-		expect(await runtime.getAvailableOfType("classifier", "typesafe")).toEqual([jev]);
+		await runtime.setRuntimeApiKey("openrouter", "sk-openrouter");
+		expect(await runtime.getAvailableOfType("classifier", "openrouter")).toContainEqual(jev);
 		const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer sk-typesafe");
+			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer sk-openrouter");
 			return Response.json({ answers: { approved: { type: "noul", noul: 0.8 } } });
 		});
 		const result = await runtime.classify(jev, context, { fetch });
@@ -103,20 +103,17 @@ describe("ModelRuntime classifiers", () => {
 	it("applies provider compat from models.json to classifier models", async () => {
 		const runtime = await createRuntime({
 			providers: {
-				typesafe: {
+				openrouter: {
 					baseUrl: "https://proxy.example.com/v1",
-					compat: { imageInput: "state-image-urls", sendImageOptInHeader: false },
+					compat: { imageInput: "assets", sendImageOptInHeader: true },
 				},
 			},
 		});
 
-		const request = await captureImageRequest(runtime, "typesafe", "jev-latest");
+		const request = await captureImageRequest(runtime, "openrouter", "typesafe/jev-1.14");
 
 		expect(request.url).toBe("https://proxy.example.com/v1/systemone");
-		expect(request.body.state).toEqual([
-			{ type: "image_url", image_url: { url: "data:image/png;base64,cG5n" } },
-			context.state,
-		]);
-		expect(request.headers.has("typesafe-danger-zone-images")).toBe(false);
+		expect(request.body.assets).toEqual({ "<image-1>": { type: "image", format: "png", data_base64: "cG5n" } });
+		expect(request.headers.has("typesafe-danger-zone-images")).toBe(true);
 	});
 });
